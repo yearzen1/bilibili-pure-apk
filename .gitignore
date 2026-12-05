@@ -19,3 +19,14 @@ setup.ps1
 .opencode/
 TODO.md
 docs/specs/
+
+# Design generated assets
+/design-preview/
+/design/preview/
+/design/**/*.png
+/design/**/*.jpg
+/design/**/*.jpeg
+/design/**/*.webp
+/design/**/*.bak
+/design/**/*.tmp
+/design/**/*.op~
