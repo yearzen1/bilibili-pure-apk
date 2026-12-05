@@ -67,6 +67,7 @@ import com.bilibili.pure.R
 import com.bilibili.pure.data.api.BilibiliApi
 import com.bilibili.pure.data.local.AppSettings
 import com.bilibili.pure.data.local.WifiMonitor
+import com.bilibili.pure.data.model.DanmakuItem
 import com.bilibili.pure.data.model.QualityOption
 import kotlinx.coroutines.delay
 
@@ -80,6 +81,7 @@ fun PlayerScreen(
     source: PlaybackSource = PlaybackSource.ONLINE
 ) {
     val uiState by vm.uiState.collectAsState()
+    val danmakuSegments by vm.danmakuSegments.collectAsState()
     val context = LocalContext.current
     var isFullscreen by remember { mutableStateOf(true) }
     var playing by remember { mutableStateOf(false) }
@@ -355,7 +357,10 @@ fun PlayerScreen(
                 isPausedByWifi = { pausedByWifi.value },
                 onMobileResumePlayRequested = { confirmMobileResumePlay = true },
                 isWifi = isWifi,
-                keepScreenOn = keepScreenOn
+                keepScreenOn = keepScreenOn,
+                isPlaying = playing,
+                danmakuSegments = danmakuSegments,
+                onDanmakuSegmentRequested = { vm.requestDanmakuSegment(it) }
             )
         }
     } else {
@@ -406,7 +411,10 @@ fun PlayerScreen(
                         isPausedByWifi = { pausedByWifi.value },
                         onMobileResumePlayRequested = { confirmMobileResumePlay = true },
                         isWifi = isWifi,
-                        keepScreenOn = keepScreenOn
+                        keepScreenOn = keepScreenOn,
+                        isPlaying = playing,
+                        danmakuSegments = danmakuSegments,
+                        onDanmakuSegmentRequested = { vm.requestDanmakuSegment(it) }
                     )
                 }
 
@@ -483,7 +491,10 @@ private fun PlayerContent(
     isPausedByWifi: () -> Boolean = { false },
     onMobileResumePlayRequested: () -> Unit = {},
     isWifi: Boolean = true,
-    keepScreenOn: Boolean = false
+    keepScreenOn: Boolean = false,
+    isPlaying: Boolean = false,
+    danmakuSegments: Map<Int, List<DanmakuItem>> = emptyMap(),
+    onDanmakuSegmentRequested: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
     val batteryLevel = remember {
@@ -498,7 +509,22 @@ private fun PlayerContent(
             currentTime = timeFormat.format(System.currentTimeMillis())
         }
     }
-    val controlBar = remember { PlayerControlBar(onQualitySelected, onSubtitleSelected) }
+    val danmakuEnabled = AppSettings.danmakuEnabled
+    val danmakuOpacity = AppSettings.danmakuOpacity
+    val danmakuTextScale = AppSettings.danmakuTextScale
+    val danmakuAreaRatio = AppSettings.danmakuAreaRatio
+    val controlBar = remember {
+        PlayerControlBar(
+            onQualitySelected = onQualitySelected,
+            onSubtitleSelected = onSubtitleSelected,
+            onDanmakuToggle = { AppSettings.danmakuEnabled = !AppSettings.danmakuEnabled },
+            onDanmakuSettingsChanged = { opacity, scale, area ->
+                AppSettings.danmakuOpacity = opacity
+                AppSettings.danmakuTextScale = scale
+                AppSettings.danmakuAreaRatio = area
+            }
+        )
+    }
     var showBackButton by remember { mutableStateOf(true) }
     var showSpeedToast by remember { mutableStateOf(false) }
     var showBrightnessOverlay by remember { mutableStateOf(false) }
@@ -853,12 +879,33 @@ private fun PlayerContent(
                             uiState.availableQualities,
                             uiState.availableSubtitles,
                             uiState.currentSubtitle,
-                            uiState.subtitleEnabled
+                            uiState.subtitleEnabled,
+                            danmakuEnabled,
+                            danmakuOpacity,
+                            danmakuTextScale,
+                            danmakuAreaRatio
                         )
                     },
                     modifier = Modifier.fillMaxSize()
                 )
             }
+        }
+
+        if (uiState.videoUrl != null && uiState.videoInfo != null) {
+            val videoAspect = uiState.dashVideo
+                ?.takeIf { it.height > 0 }
+                ?.let { it.width.toFloat() / it.height }
+                ?: 0f
+            DanmakuOverlay(
+                player = player,
+                segments = danmakuSegments,
+                isPlaying = isPlaying,
+                durationMs = (uiState.currentPage?.duration ?: 0L) * 1000L,
+                videoAspectRatio = videoAspect,
+                pageCid = uiState.currentPage?.cid ?: 0L,
+                onRequestSegment = onDanmakuSegmentRequested,
+                modifier = Modifier.fillMaxSize()
+            )
         }
 
         if (isFullscreen && showBackButton) {

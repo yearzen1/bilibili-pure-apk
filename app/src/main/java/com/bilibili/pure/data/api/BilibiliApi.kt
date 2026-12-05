@@ -271,6 +271,18 @@ interface BilibiliApi {
         @Query("index") index: Int = 1
     ): ApiResponse<VideoShotRaw>
 
+    /**
+     * 拉取一段弹幕（protobuf）。
+     * segment_index 从 1 开始，每段 6 分钟。
+     */
+    @GET("x/v2/dm/web/seg.so")
+    suspend fun getDanmakuSegment(
+        @Query("type") type: Int = 1,
+        @Query("oid") cid: Long,
+        @Query("pid") aid: Long,
+        @Query("segment_index") segmentIndex: Int
+    ): okhttp3.ResponseBody
+
     companion object {
         private const val BASE_URL = "https://api.bilibili.com/"
         lateinit var buvid3: String

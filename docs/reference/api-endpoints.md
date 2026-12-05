@@ -12,6 +12,7 @@
 | 播放地址（MP4） | `api/x/player/playurl` | `fnval=1` | ✅ |
 | 播放地址（DASH） | `api/x/player/playurl` | `fnval=16` | ✅ |
 | 字幕轨道 | `api/x/player/wbi/v2` | 登录态 | ✅ |
+| 弹幕分段 | `api/x/v2/dm/web/seg.so` | protobuf，`segment_index` 从 1 开始、每段 6 分钟 | ✅ |
 | UP 主信息 | `api/x/web-interface/card` | 弱反爬 | ✅ |
 | UP 主空间（备用） | `api/x/space/acc/info` | 反爬严重 | ⚠️ 已被 `card` 替代 |
 

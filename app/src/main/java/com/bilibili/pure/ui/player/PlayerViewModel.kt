@@ -70,12 +70,19 @@ class PlayerViewModel(
     /** 进度条缩略图按 cid 缓存，切换画质不重复请求。 */
     private val videoShotCache = mutableMapOf<Long, VideoShot>()
 
+    private val _danmakuSegments = MutableStateFlow<Map<Int, List<DanmakuItem>>>(emptyMap())
+    val danmakuSegments: StateFlow<Map<Int, List<DanmakuItem>>> = _danmakuSegments.asStateFlow()
+
+    private val danmakuCache = mutableMapOf<Long, MutableMap<Int, List<DanmakuItem>>>()
+    private val danmakuLoading = mutableSetOf<Pair<Long, Int>>()
+
     init {
         viewModelScope.launch { repository.flushPendingReports(pendingReportManager) }
     }
 
     fun load(bvid: String, cid: Long? = null, source: PlaybackSource = PlaybackSource.ONLINE) {
         Log.d(BilibiliApp.TAG, "PlayerVM: load bvid=$bvid cid=$cid source=$source")
+        _danmakuSegments.value = emptyMap()
         viewModelScope.launch {
             if (source == PlaybackSource.LOCAL) {
                 // 下载会话：只查「已完成」的下载记录，离线可活；不碰网络
@@ -189,6 +196,7 @@ class PlayerViewModel(
                     resumePositionMs = resumeMs,
                     localFiles = emptyMap()
                 )
+                restoreDanmakuSegments(startPage.cid)
                 Log.d(BilibiliApp.TAG, "PlayerVM: resume aid=${info.aid} -> pageCid=${startPage.cid} resumeMs=${resumeMs}")
                 loadPlayUrlDash(bvid, startPage.cid)
                 loadSubtitles(info.aid, startPage.cid)
@@ -274,6 +282,7 @@ class PlayerViewModel(
                 subtitleOffsetY = savedSub?.offsetY ?: 0f,
                 videoShot = null
             )
+            _danmakuSegments.value = emptyMap()
             Log.d(BilibiliApp.TAG, "selectPage LOCAL result: enabled=$enabled currentSub=${currentSub?.lan} subtitleEnabled=$enabled subTracks=${subTracks.size}")
             return
         }
@@ -292,6 +301,7 @@ class PlayerViewModel(
             videoUrl = null,
             videoShot = null
         )
+        restoreDanmakuSegments(page.cid)
         loadPlayUrlDash(bvid, page.cid)
         loadVideoShot(info.aid, page.cid)
     }
@@ -314,6 +324,61 @@ class PlayerViewModel(
             dashAudio = audioStream,
             isDash = true
         )
+    }
+
+    /**
+     * 请求某一段弹幕。仅在线播放可用；本地下载播放不加载弹幕。
+     * 同一 cid + 分段的重复请求会被去重。
+     */
+    fun requestDanmakuSegment(segmentIndex: Int) {
+        if (segmentIndex <= 0) return
+        val state = _uiState.value
+        val info = state.videoInfo ?: return
+        val cid = state.currentPage?.cid ?: return
+        val aid = info.aid
+        if (aid == 0L) return
+
+        val cached = danmakuCache[cid]?.get(segmentIndex)
+        if (cached != null) {
+            if (_danmakuSegments.value[segmentIndex] !== cached) {
+                _danmakuSegments.value = _danmakuSegments.value + (segmentIndex to cached)
+            }
+            return
+        }
+
+        Log.d(BilibiliApp.TAG, "PlayerVM: request danmaku aid=$aid cid=$cid index=$segmentIndex")
+        val key = cid to segmentIndex
+        if (!danmakuLoading.add(key)) return
+        viewModelScope.launch {
+            repository.getDanmakuSegment(aid, cid, segmentIndex)
+                .onSuccess { items ->
+                    val cache = danmakuCache.getOrPut(cid) { mutableMapOf() }
+                    cache[segmentIndex] = items
+                    trimDanmakuCache(cid, cache)
+                    if (_uiState.value.currentPage?.cid == cid) {
+                        _danmakuSegments.value = _danmakuSegments.value + (segmentIndex to items)
+                    }
+                }
+            danmakuLoading.remove(key)
+        }
+    }
+
+    private fun restoreDanmakuSegments(cid: Long) {
+        _danmakuSegments.value = danmakuCache[cid]?.toMap() ?: emptyMap()
+    }
+
+    private fun trimDanmakuCache(
+        currentCid: Long,
+        cache: MutableMap<Int, List<DanmakuItem>>
+    ) {
+        while (cache.size > MAX_DANMAKU_SEGMENTS_PER_CID) {
+            val oldest = cache.keys.minOrNull() ?: break
+            cache.remove(oldest)
+        }
+        while (danmakuCache.size > MAX_DANMAKU_CID_CACHE) {
+            val oldestCid = danmakuCache.keys.firstOrNull { it != currentCid } ?: break
+            danmakuCache.remove(oldestCid)
+        }
     }
 
     fun reportProgress(aid: Long, cid: Long, progress: Long, duration: Long = 0L) {
@@ -564,5 +629,11 @@ class PlayerViewModel(
     companion object {
         /** 最多缓存多少个分 P 的缩略图信息。 */
         private const val MAX_VIDEO_SHOT_CACHE = 8
+
+        /** 每个分 P 最多缓存多少段弹幕（一段 6 分钟）。 */
+        private const val MAX_DANMAKU_SEGMENTS_PER_CID = 8
+
+        /** 最多缓存多少个分 P 的弹幕。 */
+        private const val MAX_DANMAKU_CID_CACHE = 3
     }
 }

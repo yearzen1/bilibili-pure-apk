@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -16,6 +17,10 @@ object AppSettings {
     private const val KEY_THEME_MODE = "theme_mode"
     private const val KEY_UPDATE_PROMPTED_TAG = "update_prompted_tag"
     private const val KEY_KEEP_SCREEN_ON = "keep_screen_on_while_playing"
+    private const val KEY_DANMAKU_ENABLED = "danmaku_enabled"
+    private const val KEY_DANMAKU_OPACITY = "danmaku_opacity"
+    private const val KEY_DANMAKU_TEXT_SCALE = "danmaku_text_scale"
+    private const val KEY_DANMAKU_AREA_RATIO = "danmaku_area_ratio"
 
     private lateinit var prefs: SharedPreferences
 
@@ -29,11 +34,52 @@ object AppSettings {
         }
         themeModeState = prefs.getInt(KEY_THEME_MODE, 0)
         keepScreenOnState = prefs.getBoolean(KEY_KEEP_SCREEN_ON, false)
+        danmakuEnabledState = prefs.getBoolean(KEY_DANMAKU_ENABLED, true)
+        danmakuOpacityState = prefs.getFloat(KEY_DANMAKU_OPACITY, 1f)
+        danmakuTextScaleState = prefs.getFloat(KEY_DANMAKU_TEXT_SCALE, 1f)
+        danmakuAreaRatioState = prefs.getFloat(KEY_DANMAKU_AREA_RATIO, 0.5f)
     }
 
     private var themeModeState by mutableIntStateOf(0)
 
     private var keepScreenOnState by mutableStateOf(false)
+
+    private var danmakuEnabledState by mutableStateOf(true)
+    private var danmakuOpacityState by mutableFloatStateOf(1f)
+    private var danmakuTextScaleState by mutableFloatStateOf(1f)
+    private var danmakuAreaRatioState by mutableFloatStateOf(0.5f)
+
+    /** 播放时是否显示弹幕。 */
+    var danmakuEnabled: Boolean
+        get() = danmakuEnabledState
+        set(value) {
+            danmakuEnabledState = value
+            prefs.edit().putBoolean(KEY_DANMAKU_ENABLED, value).apply()
+        }
+
+    /** 弹幕不透明度，1f 为完全不透明。 */
+    var danmakuOpacity: Float
+        get() = danmakuOpacityState
+        set(value) {
+            danmakuOpacityState = value.coerceIn(0.1f, 1f)
+            prefs.edit().putFloat(KEY_DANMAKU_OPACITY, danmakuOpacityState).apply()
+        }
+
+    /** 弹幕字号缩放，1f 为标准字号。 */
+    var danmakuTextScale: Float
+        get() = danmakuTextScaleState
+        set(value) {
+            danmakuTextScaleState = value.coerceIn(0.75f, 1.25f)
+            prefs.edit().putFloat(KEY_DANMAKU_TEXT_SCALE, danmakuTextScaleState).apply()
+        }
+
+    /** 弹幕显示区域占播放器高度的比例。 */
+    var danmakuAreaRatio: Float
+        get() = danmakuAreaRatioState
+        set(value) {
+            danmakuAreaRatioState = value.coerceIn(0.25f, 1f)
+            prefs.edit().putFloat(KEY_DANMAKU_AREA_RATIO, danmakuAreaRatioState).apply()
+        }
 
     /** 播放视频时是否保持屏幕常亮，默认关闭。 */
     var keepScreenOnWhilePlaying: Boolean

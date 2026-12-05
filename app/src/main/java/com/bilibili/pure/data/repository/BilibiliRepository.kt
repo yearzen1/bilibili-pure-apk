@@ -5,6 +5,7 @@ import com.bilibili.pure.BilibiliApp
 import com.bilibili.pure.BuildConfig
 import com.bilibili.pure.data.api.BilibiliApi
 import com.bilibili.pure.data.api.PassportApi
+import com.bilibili.pure.data.danmaku.DanmakuProtoParser
 import com.bilibili.pure.data.local.PendingReportLogic
 import com.bilibili.pure.data.local.PendingReportManager
 import com.bilibili.pure.data.model.*
@@ -765,6 +766,27 @@ class BilibiliRepository(
             if (!shot.isValid) throw Exception("invalid videoshot data")
             shot
         }.onFailure { Log.w(BilibiliApp.TAG, "getVideoShot failed: ${it.message}") }
+    }
+
+    /** 拉取一段弹幕；失败或数据为空时返回空列表，由调用方静默降级。 */
+    suspend fun getDanmakuSegment(aid: Long, cid: Long, segmentIndex: Int): Result<List<DanmakuItem>> {
+        if (BuildConfig.DEBUG) Log.d(BilibiliApp.TAG, "getDanmakuSegment: aid=$aid cid=$cid index=$segmentIndex")
+        return runCatching {
+            val body = api.getDanmakuSegment(cid = cid, aid = aid, segmentIndex = segmentIndex)
+            val bytes = body.use { it.bytes() }
+            val items = DanmakuProtoParser.parse(bytes)
+            if (BuildConfig.DEBUG) Log.d(
+                BilibiliApp.TAG,
+                "getDanmakuSegment: aid=$aid cid=$cid index=$segmentIndex bytes=${bytes.size} items=${items.size}"
+            )
+            items
+        }.onFailure {
+            Log.w(
+                BilibiliApp.TAG,
+                "getDanmakuSegment failed: aid=$aid cid=$cid index=$segmentIndex",
+                it
+            )
+        }
     }
 
     suspend fun getSubtitleContent(url: String): Result<SubtitleBody> {
