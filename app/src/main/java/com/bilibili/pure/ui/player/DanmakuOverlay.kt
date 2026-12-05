@@ -38,7 +38,6 @@ fun DanmakuOverlay(
     player: Player,
     segments: Map<Int, List<DanmakuItem>>,
     isPlaying: Boolean,
-    durationMs: Long,
     videoAspectRatio: Float,
     pageCid: Long,
     onRequestSegment: (Int) -> Unit,
@@ -95,11 +94,9 @@ fun DanmakuOverlay(
 
     val currentSegments by rememberUpdatedState(segments)
     val currentRequest by rememberUpdatedState(onRequestSegment)
-    LaunchedEffect(player, durationMs, pageCid) {
+    LaunchedEffect(player, pageCid) {
         var lastRequestIndex = -1
         var lastRequestAt = 0L
-        var lastPrefetchIndex = -1
-        var lastPrefetchAt = 0L
         while (true) {
             val position = runCatching { player.currentPosition }.getOrDefault(0L)
             val index = DanmakuLayout.segmentIndex(position)
@@ -109,19 +106,6 @@ fun DanmakuOverlay(
                 currentRequest(index)
                 lastRequestIndex = index
                 lastRequestAt = now
-            }
-
-            val boundary = index * DanmakuLayout.SEGMENT_DURATION_MS
-            val canPrefetch = durationMs <= 0L || position + PREFETCH_AHEAD_MS < durationMs
-            if (canPrefetch && position >= boundary - PREFETCH_AHEAD_MS) {
-                val next = index + 1
-                if (next !in currentSegments &&
-                    (next != lastPrefetchIndex || now - lastPrefetchAt >= RETRY_MS)
-                ) {
-                    currentRequest(next)
-                    lastPrefetchIndex = next
-                    lastPrefetchAt = now
-                }
             }
             delay(500L)
         }
@@ -383,5 +367,4 @@ private fun drawText(
 }
 
 private const val RETRY_MS = 5_000L
-private const val PREFETCH_AHEAD_MS = 20_000L
 private const val FIXED_GAP_MS = 150L

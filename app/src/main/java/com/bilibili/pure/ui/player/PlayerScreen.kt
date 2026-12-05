@@ -900,7 +900,6 @@ private fun PlayerContent(
                 player = player,
                 segments = danmakuSegments,
                 isPlaying = isPlaying,
-                durationMs = (uiState.currentPage?.duration ?: 0L) * 1000L,
                 videoAspectRatio = videoAspect,
                 pageCid = uiState.currentPage?.cid ?: 0L,
                 onRequestSegment = onDanmakuSegmentRequested,

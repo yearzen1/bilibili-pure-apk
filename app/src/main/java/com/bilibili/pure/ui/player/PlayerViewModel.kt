@@ -340,9 +340,9 @@ class PlayerViewModel(
 
         val cached = danmakuCache[cid]?.get(segmentIndex)
         if (cached != null) {
-            if (_danmakuSegments.value[segmentIndex] !== cached) {
-                _danmakuSegments.value = _danmakuSegments.value + (segmentIndex to cached)
-            }
+            val keep = setOf(segmentIndex, segmentIndex - 1)
+            _danmakuSegments.value = _danmakuSegments.value
+                .filterKeys { it in keep } + (segmentIndex to cached)
             return
         }
 
@@ -356,7 +356,9 @@ class PlayerViewModel(
                     cache[segmentIndex] = items
                     trimDanmakuCache(cid, cache)
                     if (_uiState.value.currentPage?.cid == cid) {
-                        _danmakuSegments.value = _danmakuSegments.value + (segmentIndex to items)
+                        val keep = setOf(segmentIndex, segmentIndex - 1)
+                        _danmakuSegments.value = _danmakuSegments.value
+                            .filterKeys { it in keep } + (segmentIndex to items)
                     }
                 }
             danmakuLoading.remove(key)
