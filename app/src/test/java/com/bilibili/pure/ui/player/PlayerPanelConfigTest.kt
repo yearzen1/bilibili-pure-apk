@@ -1,0 +1,32 @@
+package com.bilibili.pure.ui.player
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PlayerPanelConfigTest {
+
+    @Test
+    fun `formats speed labels with one or two decimals`() {
+        assertEquals("0.5x", PlayerPanelConfig.formatSpeed(0.5f))
+        assertEquals("0.75x", PlayerPanelConfig.formatSpeed(0.75f))
+        assertEquals("1.0x", PlayerPanelConfig.formatSpeed(1.0f))
+        assertEquals("1.25x", PlayerPanelConfig.formatSpeed(1.25f))
+        assertEquals("2.5x", PlayerPanelConfig.formatSpeed(2.5f))
+        assertEquals("3.0x", PlayerPanelConfig.formatSpeed(3.0f))
+    }
+
+    @Test
+    fun `speed options cover the designed range`() {
+        assertEquals(
+            listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f),
+            PlayerPanelConfig.SPEEDS
+        )
+    }
+
+    @Test
+    fun `danmaku area options expose the four designed choices`() {
+        assertEquals(listOf(0.25f, 0.5f, 0.75f, 1.0f), PlayerPanelConfig.DANMAKU_AREAS.map { it.first })
+        assertTrue(PlayerPanelConfig.DANMAKU_AREAS.all { it.second.isNotBlank() })
+    }
+}

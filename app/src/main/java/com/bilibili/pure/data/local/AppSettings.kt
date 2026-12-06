@@ -21,6 +21,7 @@ object AppSettings {
     private const val KEY_DANMAKU_OPACITY = "danmaku_opacity"
     private const val KEY_DANMAKU_TEXT_SCALE = "danmaku_text_scale"
     private const val KEY_DANMAKU_AREA_RATIO = "danmaku_area_ratio"
+    private const val KEY_DANMAKU_HINT_SHOWN = "danmaku_hint_shown"
 
     private lateinit var prefs: SharedPreferences
 
@@ -38,6 +39,7 @@ object AppSettings {
         danmakuOpacityState = prefs.getFloat(KEY_DANMAKU_OPACITY, 1f)
         danmakuTextScaleState = prefs.getFloat(KEY_DANMAKU_TEXT_SCALE, 1f)
         danmakuAreaRatioState = prefs.getFloat(KEY_DANMAKU_AREA_RATIO, 0.5f)
+        danmakuHintShownState = prefs.getBoolean(KEY_DANMAKU_HINT_SHOWN, false)
     }
 
     private var themeModeState by mutableIntStateOf(0)
@@ -48,6 +50,7 @@ object AppSettings {
     private var danmakuOpacityState by mutableFloatStateOf(1f)
     private var danmakuTextScaleState by mutableFloatStateOf(1f)
     private var danmakuAreaRatioState by mutableFloatStateOf(0.5f)
+    private var danmakuHintShownState by mutableStateOf(false)
 
     /** 播放时是否显示弹幕。 */
     var danmakuEnabled: Boolean
@@ -79,6 +82,14 @@ object AppSettings {
         set(value) {
             danmakuAreaRatioState = value.coerceIn(0.25f, 1f)
             prefs.edit().putFloat(KEY_DANMAKU_AREA_RATIO, danmakuAreaRatioState).apply()
+        }
+
+    /** 是否已经展示过「长按可调整显示」的首次提示。 */
+    var danmakuHintShown: Boolean
+        get() = danmakuHintShownState
+        set(value) {
+            danmakuHintShownState = value
+            prefs.edit().putBoolean(KEY_DANMAKU_HINT_SHOWN, value).apply()
         }
 
     /** 播放视频时是否保持屏幕常亮，默认关闭。 */

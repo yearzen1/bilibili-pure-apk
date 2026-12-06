@@ -51,6 +51,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.datasource.DefaultDataSource
@@ -85,6 +86,7 @@ fun PlayerScreen(
     val context = LocalContext.current
     var isFullscreen by remember { mutableStateOf(true) }
     var playing by remember { mutableStateOf(false) }
+    var hasAudioTracks by remember { mutableStateOf(false) }
     var isPlayWhenReady by remember { mutableStateOf(true) }
     var playbackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
     var lastPreparedCid by remember { mutableStateOf<Long?>(null) }
@@ -173,6 +175,12 @@ fun PlayerScreen(
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     Log.d(BilibiliApp.TAG, "Player: isPlaying=$isPlaying")
                     playing = isPlaying
+                }
+
+                override fun onTracksChanged(tracks: Tracks) {
+                    hasAudioTracks = tracks.groups.any {
+                        it.type == C.TRACK_TYPE_AUDIO && it.isSupported
+                    }
                 }
 
                 override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -359,6 +367,7 @@ fun PlayerScreen(
                 isWifi = isWifi,
                 keepScreenOn = keepScreenOn,
                 isPlaying = playing,
+                hasAudioTracks = hasAudioTracks,
                 danmakuSegments = danmakuSegments,
                 onDanmakuSegmentRequested = { vm.requestDanmakuSegment(it) }
             )
@@ -413,6 +422,7 @@ fun PlayerScreen(
                         isWifi = isWifi,
                         keepScreenOn = keepScreenOn,
                         isPlaying = playing,
+                        hasAudioTracks = hasAudioTracks,
                         danmakuSegments = danmakuSegments,
                         onDanmakuSegmentRequested = { vm.requestDanmakuSegment(it) }
                     )
@@ -493,6 +503,7 @@ private fun PlayerContent(
     isWifi: Boolean = true,
     keepScreenOn: Boolean = false,
     isPlaying: Boolean = false,
+    hasAudioTracks: Boolean = false,
     danmakuSegments: Map<Int, List<DanmakuItem>> = emptyMap(),
     onDanmakuSegmentRequested: (Int) -> Unit = {}
 ) {
@@ -510,18 +521,29 @@ private fun PlayerContent(
         }
     }
     val danmakuEnabled = AppSettings.danmakuEnabled
-    val danmakuOpacity = AppSettings.danmakuOpacity
-    val danmakuTextScale = AppSettings.danmakuTextScale
-    val danmakuAreaRatio = AppSettings.danmakuAreaRatio
+    val danmakuAvailable = uiState.videoInfo != null &&
+        (uiState.videoInfo?.stat?.danmaku ?: 0L) > 0L
+    var activePanel by remember { mutableStateOf<PlayerPanelType?>(null) }
     val controlBar = remember {
         PlayerControlBar(
-            onQualitySelected = onQualitySelected,
-            onSubtitleSelected = onSubtitleSelected,
-            onDanmakuToggle = { AppSettings.danmakuEnabled = !AppSettings.danmakuEnabled },
-            onDanmakuSettingsChanged = { opacity, scale, area ->
-                AppSettings.danmakuOpacity = opacity
-                AppSettings.danmakuTextScale = scale
-                AppSettings.danmakuAreaRatio = area
+            onShowPanel = { activePanel = it },
+            onDanmakuToggle = {
+                val enabled = !AppSettings.danmakuEnabled
+                AppSettings.danmakuEnabled = enabled
+                if (enabled && !AppSettings.danmakuHintShown) {
+                    android.widget.Toast.makeText(
+                        context,
+                        "弹幕已开启，长按「弹」可调整显示",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                    AppSettings.danmakuHintShown = true
+                } else {
+                    android.widget.Toast.makeText(
+                        context,
+                        if (enabled) "弹幕已开启" else "弹幕已关闭",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
             }
         )
     }
@@ -881,9 +903,8 @@ private fun PlayerContent(
                             uiState.currentSubtitle,
                             uiState.subtitleEnabled,
                             danmakuEnabled,
-                            danmakuOpacity,
-                            danmakuTextScale,
-                            danmakuAreaRatio
+                            danmakuAvailable,
+                            hasAudioTracks
                         )
                     },
                     modifier = Modifier.fillMaxSize()
@@ -1073,6 +1094,22 @@ private fun PlayerContent(
             onPositionChanged = onSubtitlePositionChanged,
             modifier = Modifier.fillMaxSize()
         )
+
+        activePanel?.let { type ->
+            PlayerPopupHost(
+                type = type,
+                uiState = uiState,
+                player = player,
+                speedCtl = speedCtl,
+                onDismiss = { activePanel = null },
+                onQualitySelected = onQualitySelected,
+                onSubtitleSelected = onSubtitleSelected,
+                onSpeedSelected = { speed ->
+                    speedCtl.setBase(speed)
+                    controlBar.setSpeedLabel(speed)
+                }
+            )
+        }
 
         AnimatedVisibility(
             visible = showBrightnessOverlay,
