@@ -309,7 +309,9 @@ fun DetailScreen(
                                     qualityDesc = quality.description,
                                     url = url,
                                     overrideWifiOnly = true,
-                                    aid = videoInfo.aid
+                                    aid = videoInfo.aid,
+                                    durationSec = videoInfo.pages
+                                        ?.find { it.cid == videoInfo.cid }?.duration ?: 0L
                                 )
                                 Toast.makeText(context, "开始下载: ${videoInfo.title}", Toast.LENGTH_SHORT).show()
                             } else {
@@ -367,7 +369,8 @@ fun DetailScreen(
                             cid = it.cid,
                             page = it.page,
                             part = it.part,
-                            aid = videoInfo.aid
+                            aid = videoInfo.aid,
+                            durationSec = it.duration
                         )
                     },
                     quality = quality.quality,

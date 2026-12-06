@@ -7,6 +7,8 @@ import androidx.core.content.ContextCompat
 import com.bilibili.pure.BilibiliApp
 import com.bilibili.pure.BuildConfig
 import com.bilibili.pure.data.api.BilibiliApi
+import com.bilibili.pure.data.danmaku.DanmakuFileCodec
+import com.bilibili.pure.data.model.DanmakuItem
 import com.bilibili.pure.data.model.DownloadInfo
 import com.bilibili.pure.data.repository.BilibiliRepository
 import com.bilibili.pure.data.local.AppSettings
@@ -25,6 +27,8 @@ class DownloadManager(private val context: Context) {
         private const val PREFS_NAME = "bili_downloads"
         private const val KEY_DOWNLOADS = "downloads_list"
         private const val MAX_CONCURRENT_DOWNLOADS = 3
+        /** 单视频最多下载 100 段（约 10 小时），避免异常时长导致请求失控。 */
+        private const val MAX_DANMAKU_SEGMENTS = 100
 
         @Volatile
         private var instance: DownloadManager? = null
@@ -102,7 +106,8 @@ class DownloadManager(private val context: Context) {
         overrideWifiOnly: Boolean = false,
         page: Int = 1,
         part: String = "",
-        aid: Long = 0
+        aid: Long = 0,
+        durationSec: Long = 0
     ) {
         if (!overrideWifiOnly && AppSettings.wifiOnlyDownload && !AppSettings.isWifiConnected(context)) {
             Log.d(TAG, "Download blocked: WiFi-only mode and not on WiFi")
@@ -117,7 +122,8 @@ class DownloadManager(private val context: Context) {
             qualityDesc = qualityDesc,
             page = page,
             part = part,
-            aid = aid
+            aid = aid,
+            durationSec = durationSec
         )
         val queued = enqueuePendingDownloads(listOf(info))
         if (queued.isEmpty()) {
@@ -137,7 +143,8 @@ class DownloadManager(private val context: Context) {
         qualityDesc: String,
         page: Int = 1,
         part: String = "",
-        aid: Long = 0
+        aid: Long = 0,
+        durationSec: Long = 0
     ): DownloadInfo {
         val downloadsDir = File(context.getExternalFilesDir(null), "downloads")
         if (!downloadsDir.exists()) downloadsDir.mkdirs()
@@ -164,7 +171,8 @@ class DownloadManager(private val context: Context) {
             createTime = System.currentTimeMillis(),
             page = page,
             part = part,
-            aid = aid
+            aid = aid,
+            durationSec = durationSec
         )
     }
 
@@ -172,7 +180,8 @@ class DownloadManager(private val context: Context) {
         val cid: Long,
         val page: Int,
         val part: String,
-        val aid: Long = 0
+        val aid: Long = 0,
+        val durationSec: Long = 0
     )
 
     fun startBatchDownload(
@@ -194,7 +203,8 @@ class DownloadManager(private val context: Context) {
                 qualityDesc = qualityDesc,
                 page = page.page,
                 part = page.part,
-                aid = page.aid
+                aid = page.aid,
+                durationSec = page.durationSec
             )
         }
         val queued = queueCoordinator.enqueue(requests)
@@ -343,6 +353,7 @@ class DownloadManager(private val context: Context) {
             DownloadNotificationHelper.showCompleted(context, info.title)
 
             downloadSubtitles(info, file)
+            downloadDanmaku(info, file)
 
             checkAllDone()
 
@@ -400,6 +411,73 @@ class DownloadManager(private val context: Context) {
         }
     }
 
+    /**
+     * 下载视频对应的完整弹幕并保存为 sidecar 文件。
+     *
+     * 弹幕属于附属内容：任何失败都只记日志，不改变视频下载状态。
+     */
+    private suspend fun downloadDanmaku(info: DownloadInfo, videoFile: File) {
+        if (info.aid == 0L) {
+            Log.d(TAG, "Danmaku skip: aid=0 for ${info.id}")
+            return
+        }
+        val durationSec = if (info.durationSec > 0L) {
+            info.durationSec
+        } else {
+            resolveDurationSec(info)
+        }
+        if (durationSec <= 0L) {
+            Log.d(TAG, "Danmaku skip: duration unknown for ${info.id}")
+            return
+        }
+
+        val repository = BilibiliRepository()
+        val totalSegments = DanmakuFileCodec.segmentCount(durationSec)
+            .coerceAtMost(MAX_DANMAKU_SEGMENTS)
+        if (totalSegments <= 0) return
+
+        val segments = LinkedHashMap<Int, List<DanmakuItem>>()
+        var itemCount = 0
+        for (index in 1..totalSegments) {
+            currentCoroutineContext().ensureActive()
+            val items = repository.getDanmakuSegment(info.aid, info.cid, index).getOrNull()
+            if (items == null) {
+                Log.w(TAG, "Danmaku segment failed: ${info.id} index=$index")
+                continue
+            }
+            segments[index] = items
+            itemCount += items.size
+        }
+
+        if (segments.isEmpty()) {
+            Log.w(TAG, "Danmaku skip: no segments fetched for ${info.id}")
+            return
+        }
+
+        currentCoroutineContext().ensureActive()
+        try {
+            DanmakuFileCodec.writeTo(videoFile, segments)
+            Log.d(
+                TAG,
+                "Danmaku saved: ${DanmakuFileCodec.sidecarName(videoFile.name)} " +
+                    "segments=${segments.size} items=$itemCount"
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Danmaku save failed: ${info.id}", e)
+        }
+    }
+
+    /** 旧记录没有 durationSec 时，用视频信息接口兜底解析当前分 P 时长。 */
+    private suspend fun resolveDurationSec(info: DownloadInfo): Long {
+        return try {
+            BilibiliRepository().getVideoInfo(info.bvid).getOrNull()
+                ?.pages?.find { it.cid == info.cid }?.duration ?: 0L
+        } catch (e: Exception) {
+            Log.w(TAG, "Danmaku duration resolve failed: ${info.id}", e)
+            0L
+        }
+    }
+
     fun pauseDownload(id: String) {
         activeJobs.remove(id)?.cancel()
         val currentSize = File(getDownload(id)?.filePath ?: "").length()
@@ -450,7 +528,7 @@ class DownloadManager(private val context: Context) {
         val download = store.remove(id)
         if (download != null) {
             File(download.filePath).delete()
-            deleteSubtitleFiles(download.filePath)
+            deleteSidecarFiles(download.filePath)
         }
         onDownloadsChanged?.invoke()
     }
@@ -466,17 +544,18 @@ class DownloadManager(private val context: Context) {
     fun clearCompleted() {
         store.removeCompleted().forEach { download ->
             File(download.filePath).delete()
-            deleteSubtitleFiles(download.filePath)
+            deleteSidecarFiles(download.filePath)
         }
         onDownloadsChanged?.invoke()
     }
 
-    private fun deleteSubtitleFiles(videoFilePath: String) {
+    private fun deleteSidecarFiles(videoFilePath: String) {
         val file = File(videoFilePath)
         val dir = file.parentFile ?: return
         val baseName = file.nameWithoutExtension
         dir.listFiles()?.filter {
             it.name.startsWith("${baseName}_") && it.name.endsWith(".json")
         }?.forEach { it.delete() }
+        DanmakuFileCodec.sidecarFile(file).delete()
     }
 }

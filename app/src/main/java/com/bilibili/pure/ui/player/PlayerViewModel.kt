@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bilibili.pure.BilibiliApp
 import com.bilibili.pure.data.api.BilibiliApi
+import com.bilibili.pure.data.danmaku.DanmakuFileCodec
 import com.bilibili.pure.data.local.PendingReportLogic
 import com.bilibili.pure.data.local.PendingReportManager
 import com.bilibili.pure.data.local.PlaybackProgressManager
@@ -107,7 +108,7 @@ class PlayerViewModel(
                 val subCuesMap = mutableMapOf<String, List<SubtitleCue>>()
                 if (dir != null && dir.exists()) {
                     dir.listFiles()?.filter {
-                        it.name.startsWith(baseName) && it.name.endsWith(".json") && it.name != "${baseName}.json"
+                        DanmakuFileCodec.isSubtitleSidecar(it.name, videoFile.name)
                     }?.forEach { f ->
                         try {
                             val json = f.readText()
@@ -127,6 +128,16 @@ class PlayerViewModel(
                             Log.w(BilibiliApp.TAG, "Local subtitle parse failed: ${f.name}: ${e.message}")
                         }
                     }
+                }
+
+                val localDanmaku = DanmakuFileCodec.readFrom(videoFile)
+                _danmakuSegments.value = localDanmaku
+                if (localDanmaku.isNotEmpty()) {
+                    Log.d(
+                        BilibiliApp.TAG,
+                        "LOCAL danmaku loaded: ${localDanmaku.size} segments, " +
+                            "${localDanmaku.values.sumOf { it.size }} items"
+                    )
                 }
 
                 val aid = current.aid
@@ -222,7 +233,7 @@ class PlayerViewModel(
             val subCuesMap = mutableMapOf<String, List<SubtitleCue>>()
             if (dir != null && dir.exists()) {
                 dir.listFiles()?.filter {
-                    it.name.startsWith(baseName) && it.name.endsWith(".json") && it.name != "${baseName}.json"
+                    DanmakuFileCodec.isSubtitleSidecar(it.name, videoFile.name)
                 }?.forEach { f ->
                     try {
                         val json = f.readText()
@@ -282,7 +293,15 @@ class PlayerViewModel(
                 subtitleOffsetY = savedSub?.offsetY ?: 0f,
                 videoShot = null
             )
-            _danmakuSegments.value = emptyMap()
+            val localDanmaku = DanmakuFileCodec.readFrom(videoFile)
+            _danmakuSegments.value = localDanmaku
+            if (localDanmaku.isNotEmpty()) {
+                Log.d(
+                    BilibiliApp.TAG,
+                    "selectPage LOCAL danmaku loaded: ${localDanmaku.size} segments, " +
+                        "${localDanmaku.values.sumOf { it.size }} items"
+                )
+            }
             Log.d(BilibiliApp.TAG, "selectPage LOCAL result: enabled=$enabled currentSub=${currentSub?.lan} subtitleEnabled=$enabled subTracks=${subTracks.size}")
             return
         }
@@ -327,7 +346,7 @@ class PlayerViewModel(
     }
 
     /**
-     * 请求某一段弹幕。仅在线播放可用；本地下载播放不加载弹幕。
+     * 请求某一段弹幕。仅在线播放可用；本地下载播放从 sidecar 读取，不发起网络请求。
      * 同一 cid + 分段的重复请求会被去重。
      */
     fun requestDanmakuSegment(segmentIndex: Int) {

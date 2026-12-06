@@ -38,6 +38,9 @@ object DanmakuLayout {
     fun segmentIndex(positionMs: Long): Int =
         (positionMs.coerceAtLeast(0L) / SEGMENT_DURATION_MS).toInt() + 1
 
+    /** 在线或本地播放只要拿到媒体地址，就应该挂载弹幕层。 */
+    fun hasPlayableMedia(videoUrl: String?): Boolean = !videoUrl.isNullOrBlank()
+
     /**
      * 返回第一条仍在 [positionMs - maxAgeMs, positionMs] 窗口内的弹幕下标。
      * 窗口右端的弹幕在 positionMs 时已经彻底移出屏幕，因此用 `<=` 跳过。

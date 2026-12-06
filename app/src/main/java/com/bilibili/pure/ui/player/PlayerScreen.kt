@@ -912,7 +912,7 @@ private fun PlayerContent(
             }
         }
 
-        if (uiState.videoUrl != null && uiState.videoInfo != null) {
+        if (com.bilibili.pure.ui.player.danmaku.DanmakuLayout.hasPlayableMedia(uiState.videoUrl)) {
             val videoAspect = uiState.dashVideo
                 ?.takeIf { it.height > 0 }
                 ?.let { it.width.toFloat() / it.height }

@@ -281,7 +281,7 @@ interface BilibiliApi {
         @Query("oid") cid: Long,
         @Query("pid") aid: Long,
         @Query("segment_index") segmentIndex: Int
-    ): okhttp3.ResponseBody
+    ): retrofit2.Response<okhttp3.ResponseBody>
 
     companion object {
         private const val BASE_URL = "https://api.bilibili.com/"

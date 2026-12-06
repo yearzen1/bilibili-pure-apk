@@ -2,6 +2,8 @@ package com.bilibili.pure.ui.player.danmaku
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DanmakuLayoutTest {
@@ -101,6 +103,14 @@ class DanmakuLayoutTest {
 
         assertEquals(389.33f, box.widthPx, 0.05f)
         assertEquals(219f, box.heightPx, 0.01f)
+    }
+
+    @Test
+    fun `danmaku overlay attaches when local playback has a media url`() {
+        assertTrue(DanmakuLayout.hasPlayableMedia("file:///storage/video.mp4"))
+        assertTrue(DanmakuLayout.hasPlayableMedia("https://cdn/video.m4s"))
+        assertFalse(DanmakuLayout.hasPlayableMedia(null))
+        assertFalse(DanmakuLayout.hasPlayableMedia(""))
     }
 
     @Test

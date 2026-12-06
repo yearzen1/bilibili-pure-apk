@@ -321,7 +321,9 @@ data class DownloadInfo(
     val createTime: Long = System.currentTimeMillis(),
     val page: Int = 1,
     val part: String = "",
-    val aid: Long = 0
+    val aid: Long = 0,
+    /** 视频时长（秒），用于计算下载弹幕的分段数；旧记录为 0。 */
+    val durationSec: Long = 0
 ) {
     companion object {
         const val STATUS_PENDING = 0
