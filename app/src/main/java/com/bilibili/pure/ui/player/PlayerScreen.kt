@@ -70,6 +70,7 @@ import com.bilibili.pure.data.local.AppSettings
 import com.bilibili.pure.data.local.WifiMonitor
 import com.bilibili.pure.data.model.DanmakuItem
 import com.bilibili.pure.data.model.QualityOption
+import com.bilibili.pure.ui.player.danmaku.DanmakuLayout
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -521,8 +522,11 @@ private fun PlayerContent(
         }
     }
     val danmakuEnabled = AppSettings.danmakuEnabled
-    val danmakuAvailable = uiState.videoInfo != null &&
-        (uiState.videoInfo?.stat?.danmaku ?: 0L) > 0L
+    val danmakuAvailable = DanmakuLayout.hasDanmakuAvailable(
+        isOnline = uiState.videoInfo != null,
+        onlineDanmakuCount = uiState.videoInfo?.stat?.danmaku ?: 0L,
+        localSegmentCount = danmakuSegments.size
+    )
     var activePanel by remember { mutableStateOf<PlayerPanelType?>(null) }
     val controlBar = remember {
         PlayerControlBar(
@@ -912,7 +916,7 @@ private fun PlayerContent(
             }
         }
 
-        if (com.bilibili.pure.ui.player.danmaku.DanmakuLayout.hasPlayableMedia(uiState.videoUrl)) {
+        if (DanmakuLayout.hasPlayableMedia(uiState.videoUrl)) {
             val videoAspect = uiState.dashVideo
                 ?.takeIf { it.height > 0 }
                 ?.let { it.width.toFloat() / it.height }

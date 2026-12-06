@@ -106,6 +106,14 @@ class DanmakuLayoutTest {
     }
 
     @Test
+    fun `danmaku control is available for online stat or local segments`() {
+        assertTrue(DanmakuLayout.hasDanmakuAvailable(true, 15L, 0))
+        assertFalse(DanmakuLayout.hasDanmakuAvailable(true, 0L, 3))
+        assertTrue(DanmakuLayout.hasDanmakuAvailable(false, 0L, 2))
+        assertFalse(DanmakuLayout.hasDanmakuAvailable(false, 0L, 0))
+    }
+
+    @Test
     fun `danmaku overlay attaches when local playback has a media url`() {
         assertTrue(DanmakuLayout.hasPlayableMedia("file:///storage/video.mp4"))
         assertTrue(DanmakuLayout.hasPlayableMedia("https://cdn/video.m4s"))
