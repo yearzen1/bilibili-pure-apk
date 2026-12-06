@@ -53,6 +53,13 @@ fun SubtitleOverlay(
             val pw = with(density) { maxWidth.roundToPx() }.toFloat()
             val ph = with(density) { maxHeight.roundToPx() }.toFloat()
             val bottomPx = with(density) { 64.dp.roundToPx() }.toFloat()
+            val subtitlePx = PlayerVideoTextSize.subtitlePx(ph)
+            val subtitleSp = PlayerVideoTextSize.spForPx(subtitlePx, density.density, density.fontScale)
+            val lineHeightSp = PlayerVideoTextSize.spForPx(
+                subtitlePx * 1.35f,
+                density.density,
+                density.fontScale
+            )
 
             var boxSize by remember { mutableStateOf(IntSize.Zero) }
 
@@ -123,10 +130,10 @@ fun SubtitleOverlay(
                 Text(
                     text = currentCue?.content ?: "",
                     color = Color.White,
-                    fontSize = 16.sp,
+                    fontSize = subtitleSp.sp,
                     textAlign = TextAlign.Center,
                     maxLines = 3,
-                    lineHeight = 22.sp
+                    lineHeight = lineHeightSp.sp
                 )
             }
         }

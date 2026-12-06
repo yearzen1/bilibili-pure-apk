@@ -20,7 +20,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import com.bilibili.pure.data.local.AppSettings
 import com.bilibili.pure.data.model.DanmakuItem
@@ -48,7 +47,6 @@ fun DanmakuOverlay(
     val density = LocalDensity.current
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     val positionMs = remember { mutableLongStateOf(0L) }
-    val baseTextPx = with(density) { 10.sp.toPx() } * AppSettings.danmakuTextScale
     val gapPx = with(density) { 12.dp.toPx() }
     val areaRatio = AppSettings.danmakuAreaRatio
     val opacity = AppSettings.danmakuOpacity
@@ -58,6 +56,9 @@ fun DanmakuOverlay(
             containerHeightPx = canvasSize.height.toFloat(),
             videoAspectRatio = videoAspectRatio
         )
+    }
+    val baseTextPx = remember(content.heightPx, AppSettings.danmakuTextScale) {
+        PlayerVideoTextSize.danmakuBasePx(content.heightPx) * AppSettings.danmakuTextScale
     }
 
     val plan = remember(segments, content, baseTextPx, gapPx, areaRatio) {
