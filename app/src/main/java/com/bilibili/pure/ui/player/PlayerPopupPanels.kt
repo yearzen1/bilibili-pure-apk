@@ -498,17 +498,34 @@ private fun DanmakuPanelContent(onClose: () -> Unit) {
                     }
                 }
             }
-            SectionLabel("字号")
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                PlayerPanelConfig.DANMAKU_FONT_SCALES.forEach { (value, label) ->
-                    PanelChip(
-                        label = label,
-                        selected = kotlin.math.abs(textScale - value) < 0.01f,
-                        modifier = Modifier.weight(1f),
-                        height = 36.dp,
-                        onClick = { AppSettings.danmakuTextScale = value }
-                    )
-                }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SectionLabel("字号")
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = PlayerPanelConfig.formatDanmakuTextScale(textScale),
+                    color = PanelAccent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Slider(
+                value = textScale,
+                onValueChange = { AppSettings.danmakuTextScale = it },
+                valueRange = AppSettings.MIN_DANMAKU_TEXT_SCALE..AppSettings.MAX_DANMAKU_TEXT_SCALE,
+                steps = 23,
+                colors = SliderDefaults.colors(
+                    thumbColor = PanelAccent,
+                    activeTrackColor = PanelAccent,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.14f)
+                )
+            )
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Text("小", color = PanelMuted, fontSize = 9.sp)
+                Spacer(modifier = Modifier.weight(1f))
+                Text("大", color = PanelMuted, fontSize = 9.sp)
             }
         }
 

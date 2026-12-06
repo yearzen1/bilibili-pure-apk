@@ -11,6 +11,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 object AppSettings {
+    const val MIN_DANMAKU_TEXT_SCALE = 0.6f
+    const val MAX_DANMAKU_TEXT_SCALE = 1.8f
+
     private const val PREFS_NAME = "bili_settings"
     private const val KEY_WIFI_ONLY_PLAYBACK = "wifi_only_playback"
     private const val KEY_WIFI_ONLY_DOWNLOAD = "wifi_only_download"
@@ -68,11 +71,11 @@ object AppSettings {
             prefs.edit().putFloat(KEY_DANMAKU_OPACITY, danmakuOpacityState).apply()
         }
 
-    /** 弹幕字号缩放，1f 为标准字号。 */
+    /** 弹幕字号缩放，1f 为标准字号，支持 0.6–1.8 自定义。 */
     var danmakuTextScale: Float
         get() = danmakuTextScaleState
         set(value) {
-            danmakuTextScaleState = value.coerceIn(0.75f, 1.25f)
+            danmakuTextScaleState = value.coerceIn(MIN_DANMAKU_TEXT_SCALE, MAX_DANMAKU_TEXT_SCALE)
             prefs.edit().putFloat(KEY_DANMAKU_TEXT_SCALE, danmakuTextScaleState).apply()
         }
 

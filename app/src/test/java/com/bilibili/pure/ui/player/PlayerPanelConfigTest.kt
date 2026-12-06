@@ -29,4 +29,18 @@ class PlayerPanelConfigTest {
         assertEquals(listOf(0.25f, 0.5f, 0.75f, 1.0f), PlayerPanelConfig.DANMAKU_AREAS.map { it.first })
         assertTrue(PlayerPanelConfig.DANMAKU_AREAS.all { it.second.isNotBlank() })
     }
+
+    @Test
+    fun `clamps custom danmaku text scale`() {
+        assertEquals(0.6f, PlayerPanelConfig.clampDanmakuTextScale(0.3f), 0.01f)
+        assertEquals(1.8f, PlayerPanelConfig.clampDanmakuTextScale(2.4f), 0.01f)
+        assertEquals(1.25f, PlayerPanelConfig.clampDanmakuTextScale(1.25f), 0.01f)
+    }
+
+    @Test
+    fun `formats danmaku text scale as percentage`() {
+        assertEquals("100%", PlayerPanelConfig.formatDanmakuTextScale(1f))
+        assertEquals("125%", PlayerPanelConfig.formatDanmakuTextScale(1.25f))
+        assertEquals("180%", PlayerPanelConfig.formatDanmakuTextScale(1.8f))
+    }
 }

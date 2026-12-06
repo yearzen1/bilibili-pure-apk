@@ -1,6 +1,8 @@
 package com.bilibili.pure.ui.player
 
+import com.bilibili.pure.data.local.AppSettings
 import java.util.Locale
+import kotlin.math.roundToInt
 
 enum class PlayerPanelType {
     QUALITY,
@@ -21,12 +23,6 @@ object PlayerPanelConfig {
         1f to "全屏"
     )
 
-    val DANMAKU_FONT_SCALES = listOf(
-        0.8f to "小",
-        1f to "标准",
-        1.2f to "大"
-    )
-
     const val DEFAULT_DANMAKU_AREA = 0.5f
     const val DEFAULT_DANMAKU_OPACITY = 1f
     const val DEFAULT_DANMAKU_TEXT_SCALE = 1f
@@ -39,4 +35,10 @@ object PlayerPanelConfig {
             else -> String.format(Locale.US, "%.2fx", rounded)
         }
     }
+
+    fun clampDanmakuTextScale(value: Float): Float =
+        value.coerceIn(AppSettings.MIN_DANMAKU_TEXT_SCALE, AppSettings.MAX_DANMAKU_TEXT_SCALE)
+
+    fun formatDanmakuTextScale(value: Float): String =
+        "${(value * 100f).roundToInt()}%"
 }
