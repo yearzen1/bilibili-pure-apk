@@ -28,7 +28,7 @@ fun CommentText(
 ) {
     // 仅当评论确实含可渲染表情时才走 BasicText（支持内联图），
     // 普通评论保持 Material3 Text，颜色/选中等行为与改造前完全一致
-    val hasEmote = !emote.isNullOrEmpty() && Regex("\\[[^\\]]+\\]").containsMatchIn(message)
+    val hasEmote = !emote.isNullOrEmpty() && EMOTE_TOKEN.containsMatchIn(message)
     if (!hasEmote) {
         Text(text = message, style = style, modifier = modifier)
         return
@@ -43,7 +43,7 @@ fun CommentText(
     val inlineContent = mutableMapOf<String, InlineTextContent>()
     val annotated = buildAnnotatedString {
         var lastIndex = 0
-        Regex("\\[[^\\]]+\\]").findAll(message).forEach { match ->
+        EMOTE_TOKEN.findAll(message).forEach { match ->
             val info = emoteMap[match.value]
             if (info == null) {
                 append(message.substring(lastIndex, match.range.last + 1))
@@ -80,3 +80,6 @@ fun CommentText(
         modifier = modifier
     )
 }
+
+/** 表情短码 `[xx]`；编译期常量，避免每次重组新建 Regex。 */
+private val EMOTE_TOKEN = Regex("\\[[^\\]]+\\]")

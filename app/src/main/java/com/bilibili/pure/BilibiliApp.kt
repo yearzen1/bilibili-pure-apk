@@ -68,7 +68,9 @@ class BilibiliApp : Application(), ImageLoaderFactory {
                 }
             }
             .okHttpClient { BilibiliApi.httpClient }
-            .crossfade(true)
+            // 列表滚动时大量图片淡入会持续申请新帧、增加绘制开销，
+            // 跨淡入默认关闭，需要动画的地方用 ImageRequest 单独开。
+            .crossfade(false)
             .build()
     }
 

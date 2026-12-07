@@ -25,10 +25,13 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.bilibili.pure.data.local.AppSettings
 import com.bilibili.pure.data.local.PendingReportManager
 import com.bilibili.pure.data.repository.BilibiliRepository
@@ -66,9 +69,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         requestNotificationPermissionIfNeeded()
         handleOpenDownloadsIntent(intent)
+        // 冷启动时先让首帧渲染出来，再把「补报进度」这类后台活跑到 IO 线程，
+        // 避免和首屏抢主线程与网络。
         lifecycleScope.launch {
+            delay(STARTUP_DEFERRED_TASK_DELAY_MS)
             val pending = PendingReportManager(getSharedPreferences("bili_prefs", MODE_PRIVATE))
-            BilibiliRepository().flushPendingReports(pending)
+            withContext(Dispatchers.IO) { BilibiliRepository().flushPendingReports(pending) }
         }
         setContent {
             BilibiliPureTheme(
@@ -102,6 +108,8 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_OPEN_DOWNLOADS = "open_downloads"
+        /** 冷启动后延迟多久再跑低优先级的后台任务。 */
+        private const val STARTUP_DEFERRED_TASK_DELAY_MS = 1_500L
     }
 }
 

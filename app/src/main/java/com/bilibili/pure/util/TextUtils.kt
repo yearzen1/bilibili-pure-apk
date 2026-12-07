@@ -74,8 +74,7 @@ fun fixPic(url: String): String = when {
 
 fun formatPubdate(seconds: Long): String {
     if (seconds <= 0) return ""
-    return SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-        .format(Date(seconds * 1000))
+    return dateFormat("yyyy-MM-dd").format(Date(seconds * 1000))
 }
 
 fun formatPubdateCompact(
@@ -96,11 +95,34 @@ fun formatPubdateCompact(
 
 private fun formatPubdateShortYear(seconds: Long, nowSeconds: Long): String {
     val pattern = if (sameYear(seconds, nowSeconds)) "MM-dd" else "yyyy-MM-dd"
-    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(seconds * 1000))
+    return dateFormat(pattern).format(Date(seconds * 1000))
 }
 
 private fun sameYear(seconds: Long, nowSeconds: Long): Boolean {
-    val date = Calendar.getInstance().apply { timeInMillis = seconds * 1000 }
-    val now = Calendar.getInstance().apply { timeInMillis = nowSeconds * 1000 }
+    val date = calendar.get()!!
+    val now = calendarNow.get()!!
+    date.timeInMillis = seconds * 1000
+    now.timeInMillis = nowSeconds * 1000
     return date.get(Calendar.YEAR) == now.get(Calendar.YEAR)
+}
+
+/**
+ * 按线程缓存 [SimpleDateFormat]：列表里每条卡片都要格式化日期，
+ * 每次 new 一个 formatter 是明显的分配热点。
+ * [SimpleDateFormat] 非线程安全，因此用 ThreadLocal 隔离。
+ */
+private val formatCache = object : ThreadLocal<MutableMap<String, SimpleDateFormat>>() {
+    override fun initialValue(): MutableMap<String, SimpleDateFormat> = HashMap()
+}
+
+private fun dateFormat(pattern: String): SimpleDateFormat =
+    formatCache.get()!!.getOrPut(pattern) { SimpleDateFormat(pattern, Locale.getDefault()) }
+
+/** 年份比较也复用 Calendar，避免每次格式化分配两个实例。 */
+private val calendar = object : ThreadLocal<Calendar>() {
+    override fun initialValue(): Calendar = Calendar.getInstance()
+}
+
+private val calendarNow = object : ThreadLocal<Calendar>() {
+    override fun initialValue(): Calendar = Calendar.getInstance()
 }
