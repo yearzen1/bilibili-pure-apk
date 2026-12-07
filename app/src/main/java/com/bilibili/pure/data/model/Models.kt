@@ -1,5 +1,6 @@
 package com.bilibili.pure.data.model
 
+import androidx.compose.runtime.Immutable
 import com.google.gson.JsonDeserializationContext
 import com.google.gson.JsonDeserializer
 import com.google.gson.JsonElement
@@ -645,6 +646,7 @@ data class SubtitleBody(
     val body: List<SubtitleCue> = emptyList()
 )
 
+@Immutable
 data class SubtitleCue(
     val from: Double = 0.0,
     val to: Double = 0.0,
@@ -664,6 +666,7 @@ data class VideoShotRaw(
 )
 
 /** 进度条缩略图雪碧图信息。 */
+@Immutable
 data class VideoShot(
     val spriteUrls: List<String> = emptyList(),
     val cols: Int = 0,

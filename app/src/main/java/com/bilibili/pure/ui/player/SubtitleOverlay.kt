@@ -32,14 +32,16 @@ import kotlin.math.roundToInt
 @Composable
 fun SubtitleOverlay(
     cues: List<SubtitleCue>,
-    currentPositionMs: Long,
+    positionMs: State<Long>,
     offsetX: Float,
     offsetY: Float,
     onPositionChanged: (Float, Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val currentCue = remember(cues, currentPositionMs) {
-        SubtitleParser.findCurrentCue(cues, currentPositionMs)
+    // 订阅播放位置，但只在“当前字幕”真正变化时才重组：
+    // derivedStateOf 会消费位置更新，结果不变就不会通知读取方。
+    val currentCue by remember(cues, positionMs) {
+        derivedStateOf { SubtitleParser.findCurrentCue(cues, positionMs.value) }
     }
 
     AnimatedVisibility(

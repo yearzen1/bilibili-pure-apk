@@ -29,6 +29,7 @@ class PlayerControlBar(
     private var currentSubtitle: SubtitleTrack? = null
     private var subtitleEnabled = false
     private var danmakuEnabled = true
+    private var danmakuButtonEnabledApplied: Boolean? = null
 
     fun attach(ctx: Context, playerView: PlayerView, speedCtl: SpeedController) {
         this.speedCtl = speedCtl
@@ -80,32 +81,44 @@ class PlayerControlBar(
         subtitleEnabled = newSubtitleEnabled
         danmakuEnabled = newDanmakuEnabled
 
-        speedButton?.text = PlayerPanelConfig.formatSpeed(newSpeed)
+        speedButton?.setTextIfChanged(PlayerPanelConfig.formatSpeed(newSpeed))
         applyDanmakuButtonState()
 
         val qb = qualityButton ?: return
-        qb.visibility = if (newQualities.size > 1) View.VISIBLE else View.GONE
-        qb.text = currentQuality?.description ?: "画质"
+        qb.setVisibilityIfChanged(if (newQualities.size > 1) View.VISIBLE else View.GONE)
+        qb.setTextIfChanged(currentQuality?.description ?: "画质")
 
         val sb = subtitleButton ?: return
         if (newSubtitles.isEmpty()) {
-            sb.visibility = View.GONE
+            sb.setVisibilityIfChanged(View.GONE)
         } else {
-            sb.visibility = View.VISIBLE
-            sb.text = when {
-                !newSubtitleEnabled -> "CC"
-                newCurrentSubtitle?.isAiSubtitle == true -> "AI"
-                newCurrentSubtitle != null -> newCurrentSubtitle.lanDoc.take(2)
-                else -> "CC"
-            }
+            sb.setVisibilityIfChanged(View.VISIBLE)
+            sb.setTextIfChanged(
+                when {
+                    !newSubtitleEnabled -> "CC"
+                    newCurrentSubtitle?.isAiSubtitle == true -> "AI"
+                    newCurrentSubtitle != null -> newCurrentSubtitle.lanDoc.take(2)
+                    else -> "CC"
+                }
+            )
         }
 
-        danmakuButton?.visibility = if (newDanmakuAvailable) View.VISIBLE else View.GONE
-        audioButton?.visibility = if (newAudioAvailable) View.VISIBLE else View.GONE
+        danmakuButton?.setVisibilityIfChanged(if (newDanmakuAvailable) View.VISIBLE else View.GONE)
+        audioButton?.setVisibilityIfChanged(if (newAudioAvailable) View.VISIBLE else View.GONE)
     }
 
     fun setSpeedLabel(speed: Float) {
-        speedButton?.text = PlayerPanelConfig.formatSpeed(speed)
+        speedButton?.setTextIfChanged(PlayerPanelConfig.formatSpeed(speed))
+    }
+
+    /** 值没变就不写，避免无谓的 requestLayout / invalidate。 */
+    private fun TextView.setTextIfChanged(value: CharSequence) {
+        if (text?.toString() == value.toString()) return
+        text = value
+    }
+
+    private fun View.setVisibilityIfChanged(value: Int) {
+        if (visibility != value) visibility = value
     }
 
     private fun createDanmakuButton(ctx: Context): TextView {
@@ -135,6 +148,8 @@ class PlayerControlBar(
 
     private fun applyDanmakuButtonState() {
         val button = danmakuButton ?: return
+        if (danmakuButtonEnabledApplied == danmakuEnabled) return
+        danmakuButtonEnabledApplied = danmakuEnabled
         button.setTextColor(if (danmakuEnabled) DANMAKU_ACTIVE_COLOR else DANMAKU_INACTIVE_COLOR)
         button.contentDescription = if (danmakuEnabled) "弹幕，已开启" else "弹幕，已关闭"
     }

@@ -558,13 +558,14 @@ private fun PlayerContent(
     var brightnessOverlayValue by remember { mutableStateOf(0.5f) }
     var volumeOverlayValue by remember { mutableStateOf(0.5f) }
     var overlayDismissKey by remember { mutableStateOf(0) }
-    var observedPositionMs by remember { mutableLongStateOf(0L) }
+    // 位置用 State 对象持有而不是 `by` 解包，避免整个 PlayerContent 以 10Hz 重组：
+    // 只有真正读这个 State 的覆盖层才会被刷新。
+    val observedPositionMs = remember { mutableLongStateOf(0L) }
     var seekPreviewVisible by remember { mutableStateOf(false) }
     var seekPreviewTargetMs by remember { mutableLongStateOf(0L) }
     var seekPreviewDurationMs by remember { mutableLongStateOf(0L) }
     var seekPreviewDeltaMs by remember { mutableLongStateOf(0L) }
     var seekPreviewDismissKey by remember { mutableIntStateOf(0) }
-    var spriteBitmaps by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
     var timeBarLeftPx by remember { mutableIntStateOf(0) }
     var timeBarWidthPx by remember { mutableIntStateOf(0) }
     var containerWidthPx by remember { mutableIntStateOf(0) }
@@ -577,10 +578,19 @@ private fun PlayerContent(
         seekPreviewVisible = true
     }
 
-    LaunchedEffect(player.isPlaying) {
-        while (player.isPlaying) {
-            observedPositionMs = player.currentPosition
-            delay(100)
+    LaunchedEffect(player, isPlaying) {
+        // 播放时 10Hz 刷新字幕位置，暂停时低频轮询（seek 后也能刷新）。
+        // 写入的是 State 对象，只有订阅它的覆盖层会被标记，不会重组整个播放页。
+        if (isPlaying) {
+            while (true) {
+                observedPositionMs.longValue = player.currentPosition
+                delay(100L)
+            }
+        } else {
+            while (true) {
+                observedPositionMs.longValue = player.currentPosition
+                delay(500L)
+            }
         }
     }
 
@@ -606,18 +616,9 @@ private fun PlayerContent(
         }
     }
 
-    // 进播放页就预取雪碧图，保证第一次拖动即可看到缩略图。
+    // 进播放页只预热压缩字节，缩略图块在拖动时按需解码。
     LaunchedEffect(uiState.videoShot) {
-        val shot = uiState.videoShot
-        if (shot == null) {
-            spriteBitmaps = emptyMap()
-            return@LaunchedEffect
-        }
-        for (url in shot.spriteUrls) {
-            if (spriteBitmaps.containsKey(url)) continue
-            val bitmap = ThumbnailLoader.load(url) ?: continue
-            spriteBitmaps = spriteBitmaps + (url to bitmap.asImageBitmap())
-        }
+        uiState.videoShot?.spriteUrls?.firstOrNull()?.let { ThumbnailLoader.prefetchSheet(it) }
     }
 
     Box(
@@ -1021,19 +1022,26 @@ private fun PlayerContent(
             val frameSec = (seekPreviewTargetMs / 1000L).toInt()
             val frameIndex = shot?.let { frameIndexFor(it.frameTimesSec, frameSec) } ?: 0
             val sheetUrl = shot?.let { it.spriteUrls.getOrNull(frameIndex / it.perSheet) }
-            val sheetBitmap = sheetUrl?.let { spriteBitmaps[it] }
-            val tile = if (shot != null && sheetBitmap != null) {
-                tileSliceFor(
-                    frameIndex = frameIndex,
-                    cols = shot.cols,
-                    rows = shot.rows,
-                    tileWidth = shot.tileWidth,
-                    tileHeight = shot.tileHeight,
-                    bitmapWidth = sheetBitmap.width,
-                    bitmapHeight = sheetBitmap.height
-                )
-            } else {
-                null
+            // 只解码当前预览帧对应的那一块缩略图，并随目标帧异步切换。
+            val tileBitmap by produceState<ImageBitmap?>(
+                initialValue = null,
+                shot,
+                sheetUrl,
+                frameIndex
+            ) {
+                value = null
+                val currentShot = shot
+                val url = sheetUrl
+                if (currentShot != null && url != null) {
+                    value = ThumbnailLoader.loadTile(
+                        url = url,
+                        frameIndex = frameIndex,
+                        cols = currentShot.cols,
+                        rows = currentShot.rows,
+                        tileWidth = currentShot.tileWidth,
+                        tileHeight = currentShot.tileHeight
+                    )?.asImageBitmap()
+                }
             }
             val centerX = previewCenterXPx(
                 targetMs = seekPreviewTargetMs,
@@ -1053,17 +1061,15 @@ private fun PlayerContent(
                     .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(6.dp))
                     .padding(4.dp)
             ) {
-                if (tile != null && sheetBitmap != null) {
+                tileBitmap?.let { bitmap ->
                     Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .aspectRatio(tile.srcWidth.toFloat() / tile.srcHeight.toFloat())
+                            .aspectRatio(bitmap.width.toFloat() / bitmap.height.toFloat())
                             .clip(RoundedCornerShape(4.dp))
                     ) {
                         drawImage(
-                            image = sheetBitmap,
-                            srcOffset = IntOffset(tile.srcLeft, tile.srcTop),
-                            srcSize = IntSize(tile.srcWidth, tile.srcHeight),
+                            image = bitmap,
                             dstOffset = IntOffset.Zero,
                             dstSize = IntSize(size.width.toInt(), size.height.toInt()),
                             filterQuality = FilterQuality.Medium
@@ -1092,7 +1098,7 @@ private fun PlayerContent(
 
         SubtitleOverlay(
             cues = uiState.subtitleCues,
-            currentPositionMs = observedPositionMs,
+            positionMs = observedPositionMs,
             offsetX = uiState.subtitleOffsetX,
             offsetY = uiState.subtitleOffsetY,
             onPositionChanged = onSubtitlePositionChanged,

@@ -2,6 +2,8 @@ package com.bilibili.pure.ui.player
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Rect
 import android.util.Log
 import android.util.LruCache
 import com.bilibili.pure.BilibiliApp
@@ -12,40 +14,76 @@ import kotlinx.coroutines.withContext
 import okhttp3.Request
 
 /**
- * 进度条缩略图雪碧图的下载、降采样解码与内存缓存。
+ * 进度条缩略图的下载与按需解码。
  *
- * 整张雪碧图可能高达 4800x2700（约 52MB），这里按最大宽度 [MAX_WIDTH_PX]
- * 做 2 的幂降采样并使用 RGB_565，单张约 6.5MB；LRU 只保留最近使用的 [CACHE_SIZE] 张。
+ * 一张雪碧图可能有 4800x2700（整张解码约 26MB），而预览卡片只需要其中一块
+ * 480x270（约 0.26MB）。因此这里缓存**压缩后的整图字节**，再用
+ * [BitmapRegionDecoder] 只解出当前帧对应的那一块：
+ *
+ * - 字节缓存：最多 [SHEET_CACHE_SIZE] 张压缩图，远小于解码后的位图；
+ * - 块缓存：最近 [TILE_CACHE_SIZE] 个缩略图，拖动进度条时来回切换不重复解码。
  */
 object ThumbnailLoader {
-    private const val MAX_WIDTH_PX = 2400
-    private const val CACHE_SIZE = 2
+    private const val SHEET_CACHE_SIZE = 4
+    private const val TILE_CACHE_SIZE = 24
+    private const val MAX_FALLBACK_WIDTH_PX = 1600
     private const val DESKTOP_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
-    private val cache = object : LruCache<String, Bitmap>(CACHE_SIZE) {
+    private val sheetCache = LruCache<String, ByteArray>(SHEET_CACHE_SIZE)
+    private val tileCache = object : LruCache<String, Bitmap>(TILE_CACHE_SIZE) {
         override fun sizeOf(key: String, value: Bitmap): Int = 1
     }
 
-    /** 命中缓存直接返回，否则下载并解码；失败返回 null。 */
-    suspend fun load(url: String): Bitmap? {
-        cache.get(url)?.let { return it }
+    /**
+     * 取 [frameIndex] 对应的缩略图块；失败返回 null。
+     *
+     * [cols]/[rows]/[tileWidth]/[tileHeight] 为接口返回的雪碧图网格参数。
+     */
+    suspend fun loadTile(
+        url: String,
+        frameIndex: Int,
+        cols: Int,
+        rows: Int,
+        tileWidth: Int,
+        tileHeight: Int
+    ): Bitmap? {
+        if (url.isBlank() || cols <= 0 || rows <= 0 || tileWidth <= 0 || tileHeight <= 0) return null
+        val safeFrame = frameIndex.coerceAtLeast(0)
+        val key = "$url|$safeFrame"
+        tileCache.get(key)?.let { return it }
+
         return withContext(Dispatchers.IO) {
             runCatching {
-                val bytes = fetch(url) ?: return@withContext null
-                val bitmap = decodeSampled(bytes) ?: return@withContext null
-                cache.put(url, bitmap)
-                if (BuildConfig.DEBUG) {
-                    Log.d(BilibiliApp.TAG, "ThumbnailLoader: decoded ${bitmap.width}x${bitmap.height}")
-                }
-                bitmap
+                val bytes = fetchSheet(url) ?: return@withContext null
+                val slice = tileSliceFor(
+                    frameIndex = safeFrame,
+                    cols = cols,
+                    rows = rows,
+                    tileWidth = tileWidth,
+                    tileHeight = tileHeight,
+                    bitmapWidth = cols * tileWidth,
+                    bitmapHeight = rows * tileHeight
+                )
+                val bitmap = decodeRegion(bytes, slice) ?: decodeAndCrop(bytes, slice)
+                bitmap?.also { tileCache.put(key, it) }
             }.onFailure { e ->
                 if (BuildConfig.DEBUG) Log.w(BilibiliApp.TAG, "ThumbnailLoader: failed ${e.message}")
             }.getOrNull()
         }
     }
 
-    private fun fetch(url: String): ByteArray? {
+    /** 预热某张雪碧图的压缩字节，避免第一次拖动时等待下载。 */
+    suspend fun prefetchSheet(url: String) {
+        if (url.isBlank()) return
+        if (sheetCache.get(url) != null) return
+        withContext(Dispatchers.IO) {
+            runCatching { fetchSheet(url) }
+        }
+    }
+
+    private fun fetchSheet(url: String): ByteArray? {
+        sheetCache.get(url)?.let { return it }
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", DESKTOP_UA)
@@ -53,24 +91,63 @@ object ThumbnailLoader {
             .build()
         BilibiliApi.httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return null
-            return response.body?.bytes()
+            val bytes = response.body?.bytes() ?: return null
+            sheetCache.put(url, bytes)
+            return bytes
         }
     }
 
-    private fun decodeSampled(bytes: ByteArray): Bitmap? {
+    /** 只解码目标区域，内存开销约为 480x270x2 字节。 */
+    private fun decodeRegion(bytes: ByteArray, slice: TileSlice): Bitmap? {
+        val decoder = try {
+            BitmapRegionDecoder.newInstance(bytes, 0, bytes.size, false)
+        } catch (_: Exception) {
+            null
+        } ?: return null
+
+        return try {
+            val options = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            decoder.decodeRegion(
+                Rect(
+                    slice.srcLeft,
+                    slice.srcTop,
+                    slice.srcLeft + slice.srcWidth,
+                    slice.srcTop + slice.srcHeight
+                ),
+                options
+            )
+        } catch (_: Exception) {
+            null
+        } finally {
+            decoder.recycle()
+        }
+    }
+
+    /** 区域解码不可用时的兜底：降采样解整图再裁切。 */
+    private fun decodeAndCrop(bytes: ByteArray, slice: TileSlice): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
         var sampleSize = 1
-        while (bounds.outWidth / (sampleSize * 2) >= MAX_WIDTH_PX) {
+        while (bounds.outWidth / (sampleSize * 2) >= MAX_FALLBACK_WIDTH_PX) {
             sampleSize *= 2
         }
-
         val options = BitmapFactory.Options().apply {
             inSampleSize = sampleSize
             inPreferredConfig = Bitmap.Config.RGB_565
         }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        val full = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+        val scaleX = full.width.toFloat() / bounds.outWidth.coerceAtLeast(1)
+        val scaleY = full.height.toFloat() / bounds.outHeight.coerceAtLeast(1)
+        val left = (slice.srcLeft * scaleX).toInt().coerceIn(0, (full.width - 1).coerceAtLeast(0))
+        val top = (slice.srcTop * scaleY).toInt().coerceIn(0, (full.height - 1).coerceAtLeast(0))
+        val width = (slice.srcWidth * scaleX).toInt().coerceIn(1, (full.width - left).coerceAtLeast(1))
+        val height = (slice.srcHeight * scaleY).toInt().coerceIn(1, (full.height - top).coerceAtLeast(1))
+        return runCatching { Bitmap.createBitmap(full, left, top, width, height) }
+            .onSuccess { if (it !== full) full.recycle() }
+            .getOrNull()
     }
 }
