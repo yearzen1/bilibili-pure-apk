@@ -59,6 +59,9 @@
 | 进程 CPU | 43.2% |
 | TOTAL PSS | 229 MB |
 
+> 这条 CPU 读数是在视频另一个位置（弹幕更稀疏）采的，与优化后的数字不可比。
+> 正式对照见 [`optimization.md`](./optimization.md)，那里做了同一位置的前后 A/B。
+
 弹幕分段解析发生在主线程（logcat 线程号 = 主线程）：`getDanmakuSegment ... bytes=291752 items=2505`。
 
 ### 进度条拖动预览 15 次（1 张 2400x1350 雪碧图）
