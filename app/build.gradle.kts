@@ -11,8 +11,8 @@ android {
         applicationId = "com.bilibili.pure"
         minSdk = 24
         targetSdk = 34
-        versionCode = 10725
-        versionName = "1.7.25"
+        versionCode = 10800
+        versionName = "1.8.0"
     }
 
     buildTypes {
