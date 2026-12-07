@@ -776,8 +776,17 @@ class BilibiliRepository(
             // B 站对没有弹幕的分段返回 304，这里按空段处理。
             if (response.code() == 304) return@runCatching emptyList()
             if (!response.isSuccessful) throw Exception("HTTP ${response.code()}")
-            val bytes = response.body()?.use { it.bytes() } ?: ByteArray(0)
-            val items = DanmakuProtoParser.parse(bytes)
+            // 读 body 与 protobuf 解析都可能耗时数百毫秒，不能留在主线程。
+            val bytes = withContext(Dispatchers.IO) {
+                response.body()?.use { it.bytes() } ?: ByteArray(0)
+            }
+            val items = withContext(Dispatchers.Default) {
+                DanmakuProtoParser.parse(bytes).also {
+                    if (BuildConfig.DEBUG) {
+                        Log.d(BilibiliApp.TAG, "getDanmakuSegment: parsed on ${Thread.currentThread().name}")
+                    }
+                }
+            }
             if (BuildConfig.DEBUG) Log.d(
                 BilibiliApp.TAG,
                 "getDanmakuSegment: aid=$aid cid=$cid index=$segmentIndex bytes=${bytes.size} items=${items.size}"

@@ -7,6 +7,9 @@ import com.bilibili.pure.data.model.DanmakuItem
  *
  * 只解析渲染需要的字段，避免为了一个接口引入 protobuf 运行时依赖。
  * 顶层是 repeated DanmakuElem（field 1, length-delimited）。
+ *
+ * 分段可能包含数千条弹幕，这里用「原数组 + 窗口」的游标解析，
+ * 不再为每个元素 copy 一份 ByteArray，文本也直接按 offset 解码。
  */
 object DanmakuProtoParser {
 
@@ -37,8 +40,7 @@ object DanmakuProtoParser {
         }
     }
 
-    private fun parseElement(data: ByteArray): DanmakuItem? {
-        val cursor = Cursor(data)
+    private fun parseElement(cursor: Cursor): DanmakuItem? {
         var id = 0L
         var timeMs = -1L
         var mode = 1
@@ -61,8 +63,7 @@ object DanmakuProtoParser {
                     }
                 }
                 2 -> {
-                    val value = cursor.readLengthDelimited()
-                    if (field == 7) text = String(value, Charsets.UTF_8)
+                    if (field == 7) text = cursor.readString() else cursor.readLengthDelimited()
                 }
                 1 -> cursor.skip(8)
                 5 -> cursor.skip(4)
@@ -81,17 +82,22 @@ object DanmakuProtoParser {
         )
     }
 
-    private class Cursor(private val data: ByteArray) {
-        var position = 0
+    /** 一段 byte 区间上的只读游标；嵌套消息只移动窗口，不复制数据。 */
+    private class Cursor(
+        private val data: ByteArray,
+        start: Int = 0,
+        private val end: Int = data.size
+    ) {
+        var position = start
             private set
 
-        fun hasMore(): Boolean = position < data.size
+        fun hasMore(): Boolean = position < end
 
         fun readVarint(): Long {
             var result = 0L
             var shift = 0
             while (shift < 64) {
-                if (position >= data.size) throw IllegalArgumentException("truncated varint")
+                if (position >= end) throw IllegalArgumentException("truncated varint")
                 val byte = data[position++].toInt() and 0xFF
                 result = result or ((byte and 0x7F).toLong() shl shift)
                 if ((byte and 0x80) == 0) return result
@@ -100,24 +106,39 @@ object DanmakuProtoParser {
             throw IllegalArgumentException("varint too long")
         }
 
-        fun readLengthDelimited(): ByteArray {
+        /** 读出一个嵌套消息的窗口，返回落在父窗口内的子游标。 */
+        fun readLengthDelimited(): Cursor {
+            val length = readLength()
+            val start = position
+            return Cursor(data, start, start + length).also { position = start + length }
+        }
+
+        /** 读出 UTF-8 字符串，直接从原数组按 offset 解码，避免中间 ByteArray。 */
+        fun readString(): String {
+            val length = readLength()
+            val start = position
+            position = start + length
+            return String(data, start, length, Charsets.UTF_8)
+        }
+
+        fun skip(count: Int) {
+            val next = position + count
+            if (count < 0 || next < position || next > end) {
+                throw IllegalArgumentException("truncated skip")
+            }
+            position = next
+        }
+
+        private fun readLength(): Int {
             val length = readVarint()
             if (length < 0L || length > Int.MAX_VALUE) {
                 throw IllegalArgumentException("invalid length")
             }
-            val end = position + length.toInt()
-            if (end < position || end > data.size) {
+            val size = length.toInt()
+            if (position + size < position || position + size > end) {
                 throw IllegalArgumentException("truncated payload")
             }
-            return data.copyOfRange(position, end).also { position = end }
-        }
-
-        fun skip(count: Int) {
-            val end = position + count
-            if (count < 0 || end < position || end > data.size) {
-                throw IllegalArgumentException("truncated skip")
-            }
-            position = end
+            return size
         }
     }
 }

@@ -2,6 +2,7 @@ package com.bilibili.pure.ui.player
 
 import android.content.Context
 import android.util.Log
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bilibili.pure.BilibiliApp
@@ -16,6 +17,7 @@ import com.bilibili.pure.data.local.SubtitlePreferenceManager
 import com.bilibili.pure.data.model.*
 import com.bilibili.pure.data.download.DownloadManager
 import com.bilibili.pure.data.repository.BilibiliRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +27,7 @@ import kotlinx.coroutines.withContext
 
 enum class PlaybackSource { ONLINE, LOCAL }
 
+@Immutable
 data class PlayerUiState(
     val isLoading: Boolean = true,
     val error: String? = null,
@@ -84,7 +87,10 @@ class PlayerViewModel(
     fun load(bvid: String, cid: Long? = null, source: PlaybackSource = PlaybackSource.ONLINE) {
         Log.d(BilibiliApp.TAG, "PlayerVM: load bvid=$bvid cid=$cid source=$source")
         _danmakuSegments.value = emptyMap()
-        viewModelScope.launch {
+        // 本地会话大量读写文件（字幕 sidecar、弹幕 JSON），整体放到 IO 线程。
+        viewModelScope.launch(
+            if (source == PlaybackSource.LOCAL) Dispatchers.IO else Dispatchers.Main
+        ) {
             if (source == PlaybackSource.LOCAL) {
                 // 下载会话：只查「已完成」的下载记录，离线可活；不碰网络
                 val completed = DownloadManager.getInstance(BilibiliApp.instance)
@@ -102,33 +108,7 @@ class PlayerViewModel(
 
                 // Load local subtitles
                 val videoFile = java.io.File(current.filePath)
-                val dir = videoFile.parentFile
-                val baseName = videoFile.nameWithoutExtension
-                val subTracks = mutableListOf<SubtitleTrack>()
-                val subCuesMap = mutableMapOf<String, List<SubtitleCue>>()
-                if (dir != null && dir.exists()) {
-                    dir.listFiles()?.filter {
-                        DanmakuFileCodec.isSubtitleSidecar(it.name, videoFile.name)
-                    }?.forEach { f ->
-                        try {
-                            val json = f.readText()
-                            val body = com.google.gson.Gson().fromJson(json, SubtitleBody::class.java)
-                            val lang = f.name.removePrefix("${baseName}_").removeSuffix(".json")
-                            val track = SubtitleTrack(
-                                id = lang.hashCode().toLong(),
-                                lan = lang,
-                                lanDoc = lang,
-                                subtitleUrl = f.absolutePath,
-                                type = 0,
-                                aiStatus = 0
-                            )
-                            subTracks.add(track)
-                            subCuesMap[lang] = body.body
-                        } catch (e: Exception) {
-                            Log.w(BilibiliApp.TAG, "Local subtitle parse failed: ${f.name}: ${e.message}")
-                        }
-                    }
-                }
+                val (subTracks, subCuesMap) = readLocalSubtitles(videoFile)
 
                 val localDanmaku = DanmakuFileCodec.readFrom(videoFile)
                 _danmakuSegments.value = localDanmaku
@@ -225,84 +205,8 @@ class PlayerViewModel(
         val localPath = _uiState.value.localFiles[page.cid]
         if (localPath != null) {
             Log.d(BilibiliApp.TAG, "PlayerVM: selectPage local page=${page.page} cid=${page.cid}")
-            // Load subtitles for the new page
-            val videoFile = java.io.File(localPath)
-            val dir = videoFile.parentFile
-            val baseName = videoFile.nameWithoutExtension
-            val subTracks = mutableListOf<SubtitleTrack>()
-            val subCuesMap = mutableMapOf<String, List<SubtitleCue>>()
-            if (dir != null && dir.exists()) {
-                dir.listFiles()?.filter {
-                    DanmakuFileCodec.isSubtitleSidecar(it.name, videoFile.name)
-                }?.forEach { f ->
-                    try {
-                        val json = f.readText()
-                        val body = com.google.gson.Gson().fromJson(json, SubtitleBody::class.java)
-                        val lang = f.name.removePrefix("${baseName}_").removeSuffix(".json")
-                        val track = SubtitleTrack(
-                            id = lang.hashCode().toLong(),
-                            lan = lang,
-                            lanDoc = lang,
-                            subtitleUrl = f.absolutePath,
-                            type = 0,
-                            aiStatus = 0
-                        )
-                        subTracks.add(track)
-                        subCuesMap[lang] = body.body
-                    } catch (e: Exception) {
-                        Log.w(BilibiliApp.TAG, "Local subtitle parse failed: ${f.name}: ${e.message}")
-                    }
-                }
-            }
-
-            val completed = DownloadManager.getInstance(BilibiliApp.instance)
-                .getDownloads()
-                .filter { it.bvid == _uiState.value.currentPage?.let { p -> 
-                    DownloadManager.getInstance(BilibiliApp.instance).getDownloads().find { it.cid == p.cid }?.bvid 
-                } && it.status == DownloadInfo.STATUS_COMPLETED }
-            val downloadInfo = completed.find { it.cid == page.cid }
-            val aid = downloadInfo?.aid ?: _uiState.value.localAid
-            val resumeMs = (playbackProgressManager.load(aid, page.cid) ?: 0L) * 1000L
-
-            val savedSub = subtitlePreferenceManager.load(aid, page.cid)
-            Log.d(BilibiliApp.TAG, "selectPage LOCAL: aid=$aid cid=${page.cid} resumeMs=$resumeMs savedSub=${savedSub?.let { "lan=${it.lan} en=${it.enabled} offX=${it.offsetX} offY=${it.offsetY}" } ?: "null"}")
-            var enabled = false
-            var currentSub: SubtitleTrack? = null
-            var cues = emptyList<SubtitleCue>()
-            if (savedSub != null && savedSub.enabled && savedSub.lan.isNotBlank()) {
-                val matched = subTracks.find { it.lan == savedSub.lan }
-                if (matched != null) {
-                    currentSub = matched
-                    enabled = true
-                    cues = subCuesMap[matched.lan] ?: emptyList()
-                }
-            }
-
-            _uiState.value = _uiState.value.copy(
-                currentPage = page,
-                videoUrl = "file://$localPath",
-                isDash = false,
-                isLoading = false,
-                resumePositionMs = resumeMs,
-                localAid = aid,
-                availableSubtitles = subTracks,
-                currentSubtitle = currentSub,
-                subtitleCues = cues,
-                subtitleEnabled = enabled,
-                subtitleOffsetX = savedSub?.offsetX ?: 0f,
-                subtitleOffsetY = savedSub?.offsetY ?: 0f,
-                videoShot = null
-            )
-            val localDanmaku = DanmakuFileCodec.readFrom(videoFile)
-            _danmakuSegments.value = localDanmaku
-            if (localDanmaku.isNotEmpty()) {
-                Log.d(
-                    BilibiliApp.TAG,
-                    "selectPage LOCAL danmaku loaded: ${localDanmaku.size} segments, " +
-                        "${localDanmaku.values.sumOf { it.size }} items"
-                )
-            }
-            Log.d(BilibiliApp.TAG, "selectPage LOCAL result: enabled=$enabled currentSub=${currentSub?.lan} subtitleEnabled=$enabled subTracks=${subTracks.size}")
+            // 字幕 sidecar 与弹幕 JSON 都在 IO 线程读，避免卡住主线程。
+            viewModelScope.launch(Dispatchers.IO) { selectLocalPage(page, localPath) }
             return
         }
 
@@ -323,6 +227,94 @@ class PlayerViewModel(
         restoreDanmakuSegments(page.cid)
         loadPlayUrlDash(bvid, page.cid)
         loadVideoShot(info.aid, page.cid)
+    }
+
+    /** 本地分 P 切换：读取字幕与弹幕 sidecar，然后切到本地文件。运行在 IO 线程。 */
+    private fun selectLocalPage(page: VideoPage, localPath: String) {
+        val videoFile = java.io.File(localPath)
+        val (subTracks, subCuesMap) = readLocalSubtitles(videoFile)
+
+        val downloadManager = DownloadManager.getInstance(BilibiliApp.instance)
+        val downloadInfo = downloadManager.getDownloads().find {
+            it.cid == page.cid && it.status == DownloadInfo.STATUS_COMPLETED
+        }
+        val aid = downloadInfo?.aid ?: _uiState.value.localAid
+        val resumeMs = (playbackProgressManager.load(aid, page.cid) ?: 0L) * 1000L
+
+        val savedSub = subtitlePreferenceManager.load(aid, page.cid)
+        Log.d(BilibiliApp.TAG, "selectPage LOCAL: aid=$aid cid=${page.cid} resumeMs=$resumeMs savedSub=${savedSub?.let { "lan=${it.lan} en=${it.enabled} offX=${it.offsetX} offY=${it.offsetY}" } ?: "null"}")
+        var enabled = false
+        var currentSub: SubtitleTrack? = null
+        var cues = emptyList<SubtitleCue>()
+        if (savedSub != null && savedSub.enabled && savedSub.lan.isNotBlank()) {
+            val matched = subTracks.find { it.lan == savedSub.lan }
+            if (matched != null) {
+                currentSub = matched
+                enabled = true
+                cues = subCuesMap[matched.lan] ?: emptyList()
+            }
+        }
+
+        _uiState.value = _uiState.value.copy(
+            currentPage = page,
+            videoUrl = "file://$localPath",
+            isDash = false,
+            isLoading = false,
+            resumePositionMs = resumeMs,
+            localAid = aid,
+            availableSubtitles = subTracks,
+            currentSubtitle = currentSub,
+            subtitleCues = cues,
+            subtitleEnabled = enabled,
+            subtitleOffsetX = savedSub?.offsetX ?: 0f,
+            subtitleOffsetY = savedSub?.offsetY ?: 0f,
+            videoShot = null
+        )
+        val localDanmaku = DanmakuFileCodec.readFrom(videoFile)
+        _danmakuSegments.value = localDanmaku
+        if (localDanmaku.isNotEmpty()) {
+            Log.d(
+                BilibiliApp.TAG,
+                "selectPage LOCAL danmaku loaded: ${localDanmaku.size} segments, " +
+                    "${localDanmaku.values.sumOf { it.size }} items"
+            )
+        }
+        Log.d(BilibiliApp.TAG, "selectPage LOCAL result: enabled=$enabled currentSub=${currentSub?.lan} subtitleEnabled=$enabled subTracks=${subTracks.size}")
+    }
+
+    /** 本地字幕 sidecar 扫描；只做文件读取，调用方需在 IO 线程执行。 */
+    private fun readLocalSubtitles(
+        videoFile: java.io.File
+    ): Pair<List<SubtitleTrack>, Map<String, List<SubtitleCue>>> {
+        val dir = videoFile.parentFile
+        if (dir == null || !dir.exists()) {
+            return emptyList<SubtitleTrack>() to emptyMap()
+        }
+        val baseName = videoFile.nameWithoutExtension
+        val tracks = mutableListOf<SubtitleTrack>()
+        val cues = mutableMapOf<String, List<SubtitleCue>>()
+        dir.listFiles()?.filter {
+            DanmakuFileCodec.isSubtitleSidecar(it.name, videoFile.name)
+        }?.forEach { f ->
+            try {
+                val body = com.google.gson.Gson().fromJson(f.readText(), SubtitleBody::class.java)
+                val lang = f.name.removePrefix("${baseName}_").removeSuffix(".json")
+                tracks.add(
+                    SubtitleTrack(
+                        id = lang.hashCode().toLong(),
+                        lan = lang,
+                        lanDoc = lang,
+                        subtitleUrl = f.absolutePath,
+                        type = 0,
+                        aiStatus = 0
+                    )
+                )
+                cues[lang] = body.body
+            } catch (e: Exception) {
+                Log.w(BilibiliApp.TAG, "Local subtitle parse failed: ${f.name}: ${e.message}")
+            }
+        }
+        return tracks to cues
     }
 
     fun selectQuality(quality: QualityOption) {

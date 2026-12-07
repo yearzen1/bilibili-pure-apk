@@ -10,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -24,7 +25,9 @@ import androidx.media3.common.Player
 import com.bilibili.pure.data.local.AppSettings
 import com.bilibili.pure.data.model.DanmakuItem
 import com.bilibili.pure.ui.player.danmaku.DanmakuLayout
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /**
  * 播放器弹幕覆盖层。
@@ -61,15 +64,30 @@ fun DanmakuOverlay(
         PlayerVideoTextSize.danmakuBasePx(content.heightPx) * AppSettings.danmakuTextScale
     }
 
-    val plan = remember(segments, content, baseTextPx, gapPx, areaRatio) {
-        buildRenderPlan(
-            segments = segments,
-            widthPx = content.widthPx,
-            heightPx = content.heightPx,
-            baseTextPx = baseTextPx,
-            gapPx = gapPx,
-            areaRatio = areaRatio
-        )
+    // 轨道分配与文本测量是纯 CPU 计算（几千条 measureText），放到后台线程，
+    // 避免进播放页主线程被卡住几百毫秒。
+    val plan by produceState(
+        initialValue = emptyMap<Int, RenderSegment>(),
+        segments,
+        content,
+        baseTextPx,
+        gapPx,
+        areaRatio
+    ) {
+        value = if (content.widthPx <= 1f || content.heightPx <= 1f) {
+            emptyMap()
+        } else {
+            withContext(Dispatchers.Default) {
+                buildRenderPlan(
+                    segments = segments,
+                    widthPx = content.widthPx,
+                    heightPx = content.heightPx,
+                    baseTextPx = baseTextPx,
+                    gapPx = gapPx,
+                    areaRatio = areaRatio
+                )
+            }
+        }
     }
     val paint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -177,7 +195,9 @@ private data class RenderItem(
     val source: DanmakuItem,
     val lane: Int,
     val widthPx: Float,
-    val textSizePx: Float
+    val textSizePx: Float,
+    /** 该字号在轨道内垂直居中后的文字基线偏移，构建渲染计划时一次算好。 */
+    val baselineOffset: Float
 )
 
 private data class RenderSegment(
@@ -217,7 +237,13 @@ private fun buildRenderPlan(
             val textSize = (baseTextPx * factor).coerceAtLeast(1f)
             paint.textSize = textSize
             val width = paint.measureText(item.text).coerceAtLeast(1f)
-            val render = RenderItem(item, -1, width, textSize)
+            val render = RenderItem(
+                source = item,
+                lane = -1,
+                widthPx = width,
+                textSizePx = textSize,
+                baselineOffset = baselineOffsetFor(laneHeight, paint)
+            )
             when (item.mode) {
                 1, 2, 3, 6 -> scroll.add(render)
                 4 -> bottom.add(render)
@@ -296,7 +322,7 @@ private fun drawScroll(
         }
         if (x > screenWidth || x + item.widthPx < 0f) continue
 
-        val baseline = laneBaseline(item.lane, laneHeight, item.textSizePx, paint)
+        val baseline = item.lane * laneHeight + item.baselineOffset
         drawText(canvas, paint, item, x, baseline, opacity)
     }
 }
@@ -330,16 +356,12 @@ private fun drawFixed(
         } else {
             item.lane * laneHeight
         }
-        val baseline = laneTop + laneBaselineOffset(laneHeight, item.textSizePx, paint)
+        val baseline = laneTop + item.baselineOffset
         drawText(canvas, paint, item, x, baseline, opacity)
     }
 }
 
-private fun laneBaseline(lane: Int, laneHeight: Float, textSize: Float, paint: Paint): Float =
-    lane * laneHeight + laneBaselineOffset(laneHeight, textSize, paint)
-
-private fun laneBaselineOffset(laneHeight: Float, textSize: Float, paint: Paint): Float {
-    paint.textSize = textSize
+private fun baselineOffsetFor(laneHeight: Float, paint: Paint): Float {
     val metrics = paint.fontMetrics
     return (laneHeight - (metrics.descent - metrics.ascent)) / 2f - metrics.ascent
 }
