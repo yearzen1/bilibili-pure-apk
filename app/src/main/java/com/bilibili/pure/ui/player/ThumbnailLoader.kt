@@ -10,6 +10,8 @@ import com.bilibili.pure.BilibiliApp
 import com.bilibili.pure.BuildConfig
 import com.bilibili.pure.data.api.BilibiliApi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 
@@ -34,6 +36,21 @@ object ThumbnailLoader {
     private val tileCache = object : LruCache<String, Bitmap>(TILE_CACHE_SIZE) {
         override fun sizeOf(key: String, value: Bitmap): Int = 1
     }
+
+    /** 同一张雪碧图重复创建 decoder 要重新解析 JPEG（数百毫秒），这里按 URL 缓存。 */
+    private val decoderCache = object : LruCache<String, BitmapRegionDecoder>(2) {
+        override fun entryRemoved(
+            evicted: Boolean,
+            key: String,
+            oldValue: BitmapRegionDecoder,
+            newValue: BitmapRegionDecoder?
+        ) {
+            if (evicted) runCatching { oldValue.recycle() }
+        }
+    }
+
+    /** [BitmapRegionDecoder] 非线程安全，且拖动时解码会并发触发，这里串行化。 */
+    private val decodeMutex = Mutex()
 
     /**
      * 取 [frameIndex] 对应的缩略图块；失败返回 null。
@@ -65,7 +82,7 @@ object ThumbnailLoader {
                     bitmapWidth = cols * tileWidth,
                     bitmapHeight = rows * tileHeight
                 )
-                val bitmap = decodeRegion(bytes, slice) ?: decodeAndCrop(bytes, slice)
+                val bitmap = decodeRegion(url, bytes, slice) ?: decodeAndCrop(bytes, slice)
                 bitmap?.also { tileCache.put(key, it) }
             }.onFailure { e ->
                 if (BuildConfig.DEBUG) Log.w(BilibiliApp.TAG, "ThumbnailLoader: failed ${e.message}")
@@ -98,32 +115,37 @@ object ThumbnailLoader {
     }
 
     /** 只解码目标区域，内存开销约为 480x270x2 字节。 */
-    private fun decodeRegion(bytes: ByteArray, slice: TileSlice): Bitmap? {
-        val decoder = try {
-            BitmapRegionDecoder.newInstance(bytes, 0, bytes.size, false)
-        } catch (_: Exception) {
-            null
-        } ?: return null
-
-        return try {
-            val options = BitmapFactory.Options().apply {
-                inPreferredConfig = Bitmap.Config.RGB_565
+    private suspend fun decodeRegion(url: String, bytes: ByteArray, slice: TileSlice): Bitmap? =
+        decodeMutex.withLock {
+            val decoder = decoderCache.get(url) ?: run {
+                val created = try {
+                    BitmapRegionDecoder.newInstance(bytes, 0, bytes.size, false)
+                } catch (_: Exception) {
+                    null
+                } ?: return@withLock null
+                decoderCache.put(url, created)
+                created
             }
-            decoder.decodeRegion(
-                Rect(
-                    slice.srcLeft,
-                    slice.srcTop,
-                    slice.srcLeft + slice.srcWidth,
-                    slice.srcTop + slice.srcHeight
-                ),
-                options
-            )
-        } catch (_: Exception) {
-            null
-        } finally {
-            decoder.recycle()
+            try {
+                val options = BitmapFactory.Options().apply {
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+                decoder.decodeRegion(
+                    Rect(
+                        slice.srcLeft,
+                        slice.srcTop,
+                        slice.srcLeft + slice.srcWidth,
+                        slice.srcTop + slice.srcHeight
+                    ),
+                    options
+                )
+            } catch (_: Exception) {
+                // decoder 可能已被回收或数据异常，丢掉缓存下次重建。
+                decoderCache.remove(url)
+                runCatching { decoder.recycle() }
+                null
+            }
         }
-    }
 
     /** 区域解码不可用时的兜底：降采样解整图再裁切。 */
     private fun decodeAndCrop(bytes: ByteArray, slice: TileSlice): Bitmap? {

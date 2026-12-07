@@ -1029,10 +1029,12 @@ private fun PlayerContent(
                 sheetUrl,
                 frameIndex
             ) {
-                value = null
                 val currentShot = shot
                 val url = sheetUrl
                 if (currentShot != null && url != null) {
+                    // 拖动时目标帧每帧都在变，等手指停下（或慢速拖）再解码，
+                    // 避免为中间帧做几十次无用解码。
+                    delay(THUMBNAIL_DEBOUNCE_MS)
                     value = ThumbnailLoader.loadTile(
                         url = url,
                         frameIndex = frameIndex,
@@ -1212,3 +1214,6 @@ private fun PlayerContent(
         }
     }
 }
+
+/** 进度条预览缩略图的解码防抖窗口。 */
+private const val THUMBNAIL_DEBOUNCE_MS = 100L
