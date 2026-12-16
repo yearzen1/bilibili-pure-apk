@@ -66,15 +66,15 @@ class DownloadService : Service() {
             it.status == DownloadInfo.STATUS_PENDING
         }
 
-        if (activeCount > 0) {
-            val notification = DownloadNotificationHelper.buildProgressNotification(
-                context = this,
-                title = "准备下载...",
-                progress = 0,
-                isIndeterminate = true
-            )
-            startForeground(DownloadNotificationHelper.NOTIFICATION_ID_PROGRESS, notification)
-        } else {
+        val notification = DownloadNotificationHelper.buildProgressNotification(
+            context = this,
+            title = "准备下载...",
+            progress = 0,
+            isIndeterminate = true
+        )
+        // startForegroundService() 后必须尽快 startForeground()，即使当前已无活跃下载。
+        startForeground(DownloadNotificationHelper.NOTIFICATION_ID_PROGRESS, notification)
+        if (activeCount == 0) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
@@ -88,5 +88,6 @@ class DownloadService : Service() {
         super.onDestroy()
         manager.onProgressChanged = null
         manager.onStatusChanged = null
+        manager.onServiceStopped()
     }
 }

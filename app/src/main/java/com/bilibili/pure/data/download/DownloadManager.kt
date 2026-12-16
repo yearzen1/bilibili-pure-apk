@@ -53,6 +53,12 @@ class DownloadManager(private val context: Context) {
     private val pausedBytes = ConcurrentHashMap<String, Long>()
     private val resolvingIds = ConcurrentHashMap.newKeySet<String>()
     private val transferGate = DownloadTransferGate(MAX_CONCURRENT_DOWNLOADS)
+    private val serviceLauncher = ForegroundServiceLauncher(
+        start = {
+            ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java))
+        },
+        onError = { e -> Log.e(TAG, "Failed to start download service", e) }
+    )
 
     var onProgressChanged: ((String, Long, Long, Long) -> Unit)? = null
     var onStatusChanged: ((String, Int) -> Unit)? = null
@@ -209,7 +215,18 @@ class DownloadManager(private val context: Context) {
         }
         val queued = queueCoordinator.enqueue(requests)
         if (queued > 0) {
-            startForegroundService()
+            if (!startForegroundService()) {
+                requests.forEach { download ->
+                    activeJobs.remove(download.id)
+                    updateDownload(download.id) { current ->
+                        if (current.status == DownloadInfo.STATUS_PENDING) {
+                            current.copy(status = DownloadInfo.STATUS_PAUSED, speed = 0)
+                        } else {
+                            current
+                        }
+                    }
+                }
+            }
             Log.d(TAG, "Batch download queued: $queued/${pages.size} pages for $bvid")
         }
         return queued
@@ -241,7 +258,10 @@ class DownloadManager(private val context: Context) {
         if (activeJobs[info.id]?.isActive == true) {
             return
         }
-        startForegroundService()
+        if (!startForegroundService()) {
+            updateDownload(info.id) { it.copy(status = DownloadInfo.STATUS_PAUSED, speed = 0) }
+            return
+        }
         activeJobs[info.id] = scope.launch {
             transferGate.run {
                 downloadFile(current, url)
@@ -257,8 +277,11 @@ class DownloadManager(private val context: Context) {
         Log.w(TAG, "Batch download failed to resolve: ${info.id}")
     }
 
-    private fun startForegroundService() {
-        ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java))
+    /** @return true 表示服务已启动或已在运行；false 表示被系统限制、已记录日志。 */
+    private fun startForegroundService(): Boolean = serviceLauncher.ensureStarted()
+
+    fun onServiceStopped() {
+        serviceLauncher.markStopped()
     }
 
     private suspend fun downloadFile(info: DownloadInfo, url: String) {
@@ -502,22 +525,33 @@ class DownloadManager(private val context: Context) {
         val download = getDownload(id) ?: return
         if (download.status != DownloadInfo.STATUS_PAUSED && download.status != DownloadInfo.STATUS_FAILED) return
 
-        val url = getDownloadUrl(download) ?: return
-        startForegroundService()
-        val job = scope.launch {
+        if (!startForegroundService()) {
+            updateDownload(id) { it.copy(status = DownloadInfo.STATUS_PAUSED, speed = 0) }
+            return
+        }
+        activeJobs[id] = scope.launch {
+            val url = try {
+                resolveDownloadUrl(download)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to get download URL for ${download.bvid}", e)
+                null
+            }
+            if (url.isNullOrEmpty()) {
+                updateDownload(id) { current ->
+                    if (current.status == DownloadInfo.STATUS_PAUSED) {
+                        current.copy(status = DownloadInfo.STATUS_FAILED, speed = 0)
+                    } else {
+                        current
+                    }
+                }
+                checkAllDone()
+                return@launch
+            }
             transferGate.run {
                 downloadFile(download, url)
             }
-        }
-        activeJobs[id] = job
-    }
-
-    private fun getDownloadUrl(download: DownloadInfo): String? {
-        return try {
-            runBlocking { resolveDownloadUrl(download) }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to get download URL for ${download.bvid}", e)
-            null
         }
     }
 
