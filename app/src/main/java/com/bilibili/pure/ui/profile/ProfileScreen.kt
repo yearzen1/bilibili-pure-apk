@@ -33,10 +33,8 @@ fun ProfileScreen(
     recent: List<RecentVideo>,
     onVideo: (String) -> Unit,
     onLoginClick: () -> Unit = {},
-    onHistoryClick: () -> Unit = {},
     onFavoritesClick: () -> Unit = {},
     onFollowingClick: () -> Unit = {},
-    onDownloadsClick: () -> Unit = {},
     onSettingsClick: () -> Unit = {},
     onLogout: () -> Unit = {},
     viewModel: ProfileViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = LocalViewModels.current)
@@ -100,7 +98,6 @@ fun ProfileScreen(
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                         Shortcut(Icons.Outlined.StarBorder, "我的收藏", if (loggedIn) onFavoritesClick else onLoginClick)
                         Shortcut(Icons.Outlined.Person, "我的关注", if (loggedIn) onFollowingClick else onLoginClick)
-                        Shortcut(Icons.Outlined.FileDownload, "离线缓存", onDownloadsClick)
                     }
                     HorizontalDivider()
                 }
@@ -108,17 +105,10 @@ fun ProfileScreen(
             val details: @Composable () -> Unit = {
                 Column {
                     if (next != null) {
-                        Row(Modifier.fillMaxWidth().clickable(onClick = onHistoryClick).heightIn(min = 52.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text("继续观看", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                            Text("全部历史", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = colors.onSurfaceVariant)
-                        }
+                        Text("继续观看", Modifier.padding(vertical = 14.dp), style = MaterialTheme.typography.titleMedium)
                         RecentRow(next, onVideo)
                         Spacer(Modifier.height(12.dp))
                         HorizontalDivider()
-                    } else {
-                        ProfileRow(Icons.Outlined.History, "观看历史", onHistoryClick)
                     }
                     ProfileRow(Icons.Outlined.Settings, "设置", onSettingsClick)
                     ProfileRow(Icons.Outlined.Edit, "意见反馈") { showFeedback = true }

@@ -189,10 +189,8 @@ fun MainScreen(
                         onVideo = { navController.navigate(Routes.detail(it)) },
                         onLoginClick = { navController.navigate(Routes.LOGIN) },
                         onLogout = ::resetAccountTabs,
-                        onHistoryClick = { openTab(Screen.History) },
                         onFavoritesClick = { navController.navigate(Routes.FAVORITES) },
                         onFollowingClick = { navController.navigate(Routes.FOLLOWING) },
-                        onDownloadsClick = { openTab(Screen.Downloads) },
                         onSettingsClick = { navController.navigate(Routes.SETTINGS) }
                     )
                 }
