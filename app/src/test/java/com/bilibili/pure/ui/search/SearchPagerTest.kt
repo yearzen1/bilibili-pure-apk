@@ -53,6 +53,29 @@ class SearchPagerTest {
     }
 
     @Test
+    fun staleSortResponseCannotOverrideTheNewOrderForTheSameKeyword() = runBlocking {
+        val state = MutableStateFlow(SearchUiState(query = "a"))
+        val release = CompletableDeferred<Unit>()
+        val requests = mutableListOf<String?>()
+        val source = searchSource { _, _, order ->
+            requests += order
+            if (order.isNullOrEmpty()) withContext(NonCancellable) { release.await() }
+            Result.success(listOf(video("id-$order")) to 1)
+        }
+        val pager = SearchPager(this, source, state, { listOf(it) }, 0)
+        pager.search()
+        yield()
+        state.value = state.value.copy(sortBy = SearchSortOption("click", "最多播放"))
+        pager.search()
+        yield()
+        release.complete(Unit)
+        yield()
+        assertEquals(listOf("", "click"), requests)
+        assertEquals("id-click", state.value.results.single().bvid)
+        assertFalse(state.value.isLoading)
+    }
+
+    @Test
     fun clearSuppressesEvenAFailureReturnedAfterCancellation() = runBlocking {
         val state = MutableStateFlow(SearchUiState(query = "a"))
         val release = CompletableDeferred<Unit>()
