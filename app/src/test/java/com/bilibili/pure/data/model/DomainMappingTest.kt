@@ -139,4 +139,14 @@ class DomainMappingTest {
         val resource = gson.fromJson("""{"id":10}""", FavResourceItem::class.java).toDomain()
         assertEquals(0L, resource.upper.mid)
     }
+
+    @Test fun incompleteQrResponsesCannotStartPolling() {
+        for (json in listOf("""{"url":"qr"}""", """{"qrcode_key":"key"}""", """{"url":" ","qrcode_key":"key"}""")) {
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+                gson.fromJson(json, QRLoginData::class.java).toDomain()
+            }
+        }
+        val qr = gson.fromJson("""{"url":"qr","qrcode_key":"key"}""", QRLoginData::class.java).toDomain()
+        assertEquals("key", qr.qrcodeKey)
+    }
 }

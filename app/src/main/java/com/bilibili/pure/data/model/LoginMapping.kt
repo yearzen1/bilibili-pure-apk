@@ -1,9 +1,9 @@
 package com.bilibili.pure.data.model
 
-internal fun QRLoginData.toDomain() = com.bilibili.pure.domain.model.QRLoginData(
-    url = url.orEmpty(),
-    qrcodeKey = qrcodeKey.orEmpty()
-)
+internal fun QRLoginData.toDomain(): com.bilibili.pure.domain.model.QRLoginData {
+    require(!url.isNullOrBlank() && !qrcodeKey.isNullOrBlank()) { "二维码信息不完整，请重试" }
+    return com.bilibili.pure.domain.model.QRLoginData(url, qrcodeKey)
+}
 
 internal fun QRPollData.toDomain() = com.bilibili.pure.domain.model.QRPollData(
     url = url,
