@@ -2,6 +2,7 @@
 
 import android.widget.Toast
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -64,22 +65,16 @@ fun SmsLoginContent(
     }
 
     Column(
-        modifier = modifier.padding(24.dp),
+        modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(modifier = Modifier.height(32.dp))
-
-        Text(
-            text = "短信验证码登录",
-            style = MaterialTheme.typography.headlineSmall
-        )
-
-        Spacer(modifier = Modifier.height(32.dp))
-
-        OutlinedTextField(
+        TextField(
+            colors = loginFieldColors(),
+            shape = RoundedCornerShape(12.dp),
             value = phone,
             onValueChange = { phone = it.filter { c -> c.isDigit() }.take(11) },
-            label = { Text("手机号") },
+            prefix = { Text("+86   ") },
+            placeholder = { Text("请输入手机号") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
@@ -87,26 +82,12 @@ fun SmsLoginContent(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedTextField(
-                value = smsCode,
-                onValueChange = { smsCode = it.filter { c -> c.isDigit() }.take(6) },
-                label = { Text("验证码") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                modifier = Modifier.weight(1f)
-            )
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            OutlinedButton(
+        val requestCode: @Composable () -> Unit = {
+            TextButton(
                 onClick = {
                     if (phone.length < 11) {
                         Toast.makeText(context, "请输入正确的手机号", Toast.LENGTH_SHORT).show()
-                        return@OutlinedButton
+                        return@TextButton
                     }
                     scope.launch {
                         isLoading = true
@@ -134,8 +115,25 @@ fun SmsLoginContent(
                 )
             }
         }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val stacked = maxWidth < 290.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f
+            Column(horizontalAlignment = Alignment.End) {
+                TextField(
+                    value = smsCode,
+                    onValueChange = { smsCode = it.filter { c -> c.isDigit() }.take(6) },
+                    colors = loginFieldColors(),
+                    shape = RoundedCornerShape(12.dp),
+                    placeholder = { Text("请输入验证码") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    trailingIcon = if (stacked) null else requestCode
+                )
+                if (stacked) requestCode()
+            }
+        }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(32.dp))
 
         Button(
             onClick = {
@@ -155,9 +153,10 @@ fun SmsLoginContent(
                 }
             },
             enabled = !isLoading && smsCode.length >= 4 && captchaKey.isNotEmpty(),
-            modifier = Modifier.fillMaxWidth()
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
         ) {
-            Text("登录")
+            Text("登录", style = MaterialTheme.typography.titleMedium)
         }
 
         if (isLoading) {

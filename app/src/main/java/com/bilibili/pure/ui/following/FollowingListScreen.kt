@@ -4,9 +4,18 @@ import com.bilibili.pure.ui.common.LocalViewModels
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -19,11 +28,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.bilibili.pure.domain.model.FollowingItem
-import com.bilibili.pure.ui.common.AppBarSearchActions
-import com.bilibili.pure.ui.common.AppBarSearchTitle
-import com.bilibili.pure.ui.common.DismissSelectionCard
+import com.bilibili.pure.ui.common.DismissSelectionClickable
 import com.bilibili.pure.ui.common.ScrollToTopFab
-import com.bilibili.pure.ui.common.rememberAppBarSearchState
 import com.bilibili.pure.util.fixPic
 import kotlinx.coroutines.delay
 
@@ -35,11 +41,14 @@ fun FollowingListScreen(
     viewModel: FollowingListViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = LocalViewModels.current)
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    val searchState = rememberAppBarSearchState()
-    val searchActive = searchState.isSearching || uiState.searchQuery != null
+    val focusRequester = remember { FocusRequester() }
+    val focus = LocalFocusManager.current
+    var query by remember { mutableStateOf(uiState.searchQuery.orEmpty()) }
+    val searchActive = query.isNotEmpty() || uiState.searchQuery != null
 
     fun exitSearch() {
-        searchState.exit()
+        query = ""
+        focus.clearFocus()
         if (uiState.searchQuery != null) {
             viewModel.clearSearch()
         }
@@ -55,36 +64,44 @@ fun FollowingListScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    AppBarSearchTitle(
-                        state = searchState,
-                        normalTitle = "我的关注",
-                        placeholder = "搜索UP主",
-                        onSearch = { query ->
-                            if (query.isEmpty()) {
-                                viewModel.clearSearch()
-                            } else {
-                                viewModel.search(query)
-                            }
+            Column {
+                TopAppBar(
+                    title = { Text("我的关注") },
+                    navigationIcon = {
+                        IconButton(onClick = { if (searchActive) exitSearch() else onBack() }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
                         }
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = {
-                        if (searchActive) {
-                            exitSearch()
-                        } else {
-                            onBack()
+                    },
+                    actions = {
+                        IconButton(onClick = { focusRequester.requestFocus() }) {
+                            Icon(Icons.Default.Search, "搜索")
                         }
-                    }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                     }
-                },
-                actions = {
-                    AppBarSearchActions(searchState)
-                }
-            )
+                )
+                val background = MaterialTheme.colorScheme.surfaceVariant
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+                        .focusRequester(focusRequester),
+                    placeholder = { Text("搜索已关注的 UP 主") },
+                    leadingIcon = { Icon(Icons.Default.Search, null) },
+                    trailingIcon = {
+                        if (searchActive) IconButton(onClick = ::exitSearch) { Icon(Icons.Default.Clear, "清除") }
+                    },
+                    singleLine = true,
+                    shape = CircleShape,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        unfocusedBorderColor = Color.Transparent, focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedContainerColor = background, focusedContainerColor = background
+                    ),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = {
+                        focus.clearFocus()
+                        if (query.isBlank()) exitSearch() else viewModel.search(query)
+                    })
+                )
+            }
         }
     ) { padding ->
         when {
@@ -101,7 +118,10 @@ fun FollowingListScreen(
                     modifier = Modifier.fillMaxSize().padding(padding),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("加载失败：${uiState.error}")
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("加载失败：${uiState.error}")
+                        TextButton(onClick = viewModel::load) { Text("重试") }
+                    }
                 }
             }
             uiState.items.isEmpty() -> {
@@ -142,7 +162,7 @@ private fun FollowingList(
     onUnfollow: (mid: Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val listState = rememberLazyListState()
+    val listState = rememberLazyGridState()
     val nearBottom by remember {
         derivedStateOf {
             val layoutInfo = listState.layoutInfo
@@ -162,61 +182,66 @@ private fun FollowingList(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        LazyColumn(
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(326.dp),
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-        items(items, key = { it.mid }) { item ->
-            var showUnfollowConfirm by remember { mutableStateOf(false) }
+            items(items, key = { it.mid }) { item ->
+                var showUnfollowConfirm by remember { mutableStateOf(false) }
 
-            FollowingCard(
-                item = item,
-                onClick = { onUploaderClick(item.mid) },
-                onUnfollow = { showUnfollowConfirm = true }
-            )
+                Column {
+                    FollowingCard(
+                        item = item,
+                        onClick = { onUploaderClick(item.mid) },
+                        onUnfollow = { showUnfollowConfirm = true }
+                    )
+                    HorizontalDivider(Modifier.padding(start = 68.dp))
+                }
 
-            if (showUnfollowConfirm) {
-                AlertDialog(
-                    onDismissRequest = { showUnfollowConfirm = false },
-                    title = { Text("取消关注") },
-                    text = { Text("确定取消关注「${item.uname}」？") },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            onUnfollow(item.mid)
-                            showUnfollowConfirm = false
-                        }) {
-                            Text("确定", color = MaterialTheme.colorScheme.error)
+                if (showUnfollowConfirm) {
+                    AlertDialog(
+                        onDismissRequest = { showUnfollowConfirm = false },
+                        title = { Text("取消关注") },
+                        text = { Text("确定取消关注「${item.uname}」？") },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                onUnfollow(item.mid)
+                                showUnfollowConfirm = false
+                            }) {
+                                Text("确定", color = MaterialTheme.colorScheme.error)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showUnfollowConfirm = false }) {
+                                Text("取消")
+                            }
                         }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { showUnfollowConfirm = false }) {
-                            Text("取消")
-                        }
-                    }
-                )
-            }
-        }
-
-        item(key = "bottom") {
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                when {
-                    loadingMore -> CircularProgressIndicator(Modifier.size(24.dp))
-                    hasMore -> TextButton(onClick = onLoadMore) {
-                        Text(if (pageFailed) "加载失败，点击重试" else "加载更多", style = MaterialTheme.typography.bodySmall)
-                    }
-                    items.isNotEmpty() -> Text(
-                        text = "共 ${items.size} 个关注",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-        }
-    }
 
-    ScrollToTopFab(listState = listState)
+            item(key = "bottom", span = { GridItemSpan(maxLineSpan) }) {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    when {
+                        loadingMore -> CircularProgressIndicator(Modifier.size(24.dp))
+                        hasMore -> TextButton(onClick = onLoadMore) {
+                            Text(if (pageFailed) "加载失败，点击重试" else "加载更多", style = MaterialTheme.typography.bodySmall)
+                        }
+                        items.isNotEmpty() -> Text(
+                            text = "共 ${items.size} 个关注",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        ScrollToTopFab(listState = listState)
     }
 }
 
@@ -226,20 +251,20 @@ private fun FollowingCard(
     onClick: () -> Unit,
     onUnfollow: () -> Unit
 ) {
-    DismissSelectionCard(
+    DismissSelectionClickable(
         modifier = Modifier.fillMaxWidth(),
         onClick = onClick
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             AsyncImage(
                 model = fixPic(item.face),
                 contentDescription = item.uname,
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier.size(56.dp).clip(CircleShape),
                 contentScale = ContentScale.Crop
             )
             Spacer(modifier = Modifier.width(12.dp))
@@ -247,7 +272,7 @@ private fun FollowingCard(
                 SelectionContainer {
                     Text(
                         text = item.uname,
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -266,8 +291,12 @@ private fun FollowingCard(
                 }
             }
             Spacer(modifier = Modifier.width(8.dp))
-            OutlinedButton(
+            FilledTonalButton(
                 onClick = onUnfollow,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                ),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
             ) {
                 Text("已关注", style = MaterialTheme.typography.labelSmall)

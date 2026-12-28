@@ -5,6 +5,15 @@ import com.bilibili.pure.ui.common.LocalViewModels
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
+import com.bilibili.pure.ui.common.Brand
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -39,128 +48,143 @@ fun LoginScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("登录") },
+                title = {},
                 navigationIcon = {
-                    TextButton(onClick = close) {
-                        Text("返回")
+                    IconButton(onClick = close) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
                     }
                 }
             )
         }
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            TabRow(selectedTabIndex = method.ordinal) {
-                Tab(
-                    selected = method == LoginMethod.QR,
-                    onClick = { viewModel.selectMethod(LoginMethod.QR) },
-                    text = { Text("扫码登录") }
+        Box(Modifier.fillMaxSize().padding(padding).imePadding(), contentAlignment = Alignment.TopCenter) {
+            Column(
+                modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Brand()
+                Spacer(Modifier.height(28.dp))
+                val methods = listOf(
+                    LoginMethod.SMS to "短信登录",
+                    LoginMethod.PASSWORD to "密码登录",
+                    LoginMethod.QR to "扫码登录"
                 )
-                Tab(
-                    selected = method == LoginMethod.SMS,
-                    onClick = { viewModel.selectMethod(LoginMethod.SMS) },
-                    text = { Text("短信登录") }
-                )
-                Tab(
-                    selected = method == LoginMethod.PASSWORD,
-                    onClick = { viewModel.selectMethod(LoginMethod.PASSWORD) },
-                    text = { Text("密码登录") }
-                )
-            }
-
-            when (method) {
-                LoginMethod.QR -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        when (val s = state) {
-                            is LoginUiState.Loading -> {
-                                CircularProgressIndicator()
-                                Spacer(modifier = Modifier.height(16.dp))
-                                Text("正在生成二维码...")
+                val selected = methods.indexOfFirst { it.first == method }
+                TabRow(
+                    selectedTabIndex = selected, divider = {},
+                    indicator = { positions ->
+                        Box(Modifier.tabIndicatorOffset(positions[selected]), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(width = 48.dp, height = 4.dp)
+                                .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)))
+                        }
+                    }
+                ) {
+                    methods.forEach { (type, title) ->
+                        Tab(
+                            selected = method == type,
+                            onClick = { viewModel.selectMethod(type) },
+                            selectedContentColor = MaterialTheme.colorScheme.primary,
+                            unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        ) {
+                            Box(Modifier.heightIn(min = 52.dp), contentAlignment = Alignment.Center) {
+                                Text(title, style = MaterialTheme.typography.titleMedium)
                             }
-
-                            is LoginUiState.QRReady -> {
-                                QrImage(s.url)
-                                Spacer(modifier = Modifier.height(16.dp))
-                                Text(
-                                    text = "请使用哔哩哔哩 App 扫码登录",
-                                    style = MaterialTheme.typography.bodyLarge
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = "打开 Bilibili App → 扫一扫",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-
-                            is LoginUiState.Scanned -> {
-                                QrImage(s.url)
-                                Spacer(modifier = Modifier.height(16.dp))
-                                CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = "已扫描，请在手机上确认登录",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-
-                            is LoginUiState.Expired -> {
-                                Text(
-                                    text = "二维码已失效",
-                                    style = MaterialTheme.typography.headlineSmall
-                                )
-                                Spacer(modifier = Modifier.height(16.dp))
-                                Button(onClick = { viewModel.retry() }) {
-                                    Text("重新生成")
-                                }
-                            }
-
-                            is LoginUiState.Success -> {
-                                Text(
-                                    text = "登录成功！",
-                                    style = MaterialTheme.typography.headlineSmall
-                                )
-                            }
-
-                            is LoginUiState.Error -> {
-                                Text(
-                                    text = s.message,
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                                Spacer(modifier = Modifier.height(16.dp))
-                                Button(onClick = { viewModel.retry() }) {
-                                    Text("重试")
-                                }
-                            }
-
-                            is LoginUiState.Idle -> {}
                         }
                     }
                 }
+                Spacer(Modifier.height(28.dp))
+                when (method) {
+                    LoginMethod.QR -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            when (val s = state) {
+                                is LoginUiState.Loading -> {
+                                    CircularProgressIndicator()
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Text("正在生成二维码...")
+                                }
 
-                LoginMethod.SMS -> {
-                    SmsLoginContent(
-                        viewModel = viewModel,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                                is LoginUiState.QRReady -> {
+                                    QrImage(s.url)
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Text(
+                                        text = "请使用哔哩哔哩 App 扫码登录",
+                                        style = MaterialTheme.typography.bodyLarge
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = "打开 Bilibili App → 扫一扫",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
 
-                LoginMethod.PASSWORD -> {
-                    PasswordLoginContent(
-                        viewModel = viewModel,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                                is LoginUiState.Scanned -> {
+                                    QrImage(s.url)
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = "已扫描，请在手机上确认登录",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+
+                                is LoginUiState.Expired -> {
+                                    Text(
+                                        text = "二维码已失效",
+                                        style = MaterialTheme.typography.headlineSmall
+                                    )
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Button(onClick = { viewModel.retry() }) {
+                                        Text("重新生成")
+                                    }
+                                }
+
+                                is LoginUiState.Success -> {
+                                    Text(
+                                        text = "登录成功！",
+                                        style = MaterialTheme.typography.headlineSmall
+                                    )
+                                }
+
+                                is LoginUiState.Error -> {
+                                    Text(
+                                        text = s.message,
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Button(onClick = { viewModel.retry() }) {
+                                        Text("重试")
+                                    }
+                                }
+
+                                is LoginUiState.Idle -> {}
+                            }
+                        }
+                    }
+
+                    LoginMethod.SMS -> {
+                        SmsLoginContent(
+                            viewModel = viewModel,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    LoginMethod.PASSWORD -> {
+                        PasswordLoginContent(
+                            viewModel = viewModel,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
         }
@@ -195,4 +219,13 @@ private fun generateQrBitmap(content: String, size: Int): Bitmap? {
     } catch (e: Exception) {
         null
     }
+}
+
+@Composable
+internal fun loginFieldColors(): TextFieldColors {
+    val surface = MaterialTheme.colorScheme.surfaceVariant
+    return TextFieldDefaults.colors(
+        focusedContainerColor = surface, unfocusedContainerColor = surface,
+        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent
+    )
 }

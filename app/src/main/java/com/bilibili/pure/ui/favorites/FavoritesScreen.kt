@@ -8,9 +8,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -22,36 +23,37 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
+import com.bilibili.pure.domain.model.SearchVideoItem
 import com.bilibili.pure.domain.model.FavFolder
 import com.bilibili.pure.domain.model.FavResourceItem
 import com.bilibili.pure.ui.common.AppBarSearchActions
 import com.bilibili.pure.ui.common.AppBarSearchTitle
 import com.bilibili.pure.ui.common.CreateFolderDialog
-import com.bilibili.pure.ui.common.DismissSelectionCard
+import com.bilibili.pure.ui.common.Cover
+import com.bilibili.pure.ui.common.EmptyPanel
+import com.bilibili.pure.ui.common.gridColumns
 import com.bilibili.pure.ui.common.ScrollToTopFab
-import com.bilibili.pure.ui.common.VideoCard
-import com.bilibili.pure.ui.common.VideoCardSpec
+import com.bilibili.pure.ui.common.VideoTile
 import com.bilibili.pure.ui.common.rememberAppBarSearchState
-import com.bilibili.pure.util.fixPic
 import com.bilibili.pure.util.formatDuration
-import kotlin.math.roundToInt
-
-private val FavVideoSpec = VideoCardSpec(selectable = true)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FavoritesScreen(
     onBack: () -> Unit,
     onVideoClick: (bvid: String) -> Unit,
+    loggedIn: Boolean = true,
+    onLogin: () -> Unit = {},
     viewModel: FavoritesViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = LocalViewModels.current)
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    val folderListState = rememberLazyListState()
-    val resourceListState = rememberLazyListState()
+    val folderListState = rememberLazyGridState()
+    val resourceListState = rememberLazyGridState()
     val searchState = rememberAppBarSearchState()
     val snackbarHostState = remember { SnackbarHostState() }
     var longPressFolder by remember { mutableStateOf<FavFolder?>(null) }
@@ -59,8 +61,8 @@ fun FavoritesScreen(
     val inFolder = uiState.selectedFolderId != null
     val searchActive = searchState.isSearching || uiState.searchKeyword != null
 
-    LaunchedEffect(Unit) {
-        viewModel.loadFolders()
+    LaunchedEffect(loggedIn) {
+        if (loggedIn) viewModel.loadFolders()
     }
 
     LaunchedEffect(uiState.searchKeyword, uiState.currentPage) {
@@ -93,39 +95,59 @@ fun FavoritesScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    AppBarSearchTitle(
-                        state = searchState,
-                        normalTitle = title,
-                        placeholder = "搜索收藏夹视频",
-                        onSearch = { query ->
-                            if (query.isEmpty()) {
-                                viewModel.clearFavSearch()
-                            } else {
-                                viewModel.searchFav(query)
+            Column {
+                TopAppBar(
+                    title = {
+                        AppBarSearchTitle(
+                            state = searchState,
+                            normalTitle = title,
+                            placeholder = if (inFolder) "搜索收藏夹视频" else "搜索收藏夹",
+                            onSearch = { query ->
+                                if (query.isEmpty()) {
+                                    viewModel.clearFavSearch()
+                                } else {
+                                    viewModel.searchFav(query)
+                                }
+                            }
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = { handleBack() }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                        }
+                    },
+                    actions = {
+                        if (loggedIn) AppBarSearchActions(searchState)
+                        if (loggedIn && !inFolder && !searchActive) {
+                            IconButton(onClick = { viewModel.openCreateFolder() }) {
+                                Icon(Icons.Default.Add, contentDescription = "新建收藏夹")
                             }
                         }
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = { handleBack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                     }
-                },
-                actions = {
-                    if (!inFolder) {
-                        IconButton(onClick = { viewModel.openCreateFolder() }) {
-                            Icon(Icons.Default.Add, contentDescription = "新建收藏夹")
-                        }
+                )
+                if (loggedIn && uiState.folders.isNotEmpty() && !searchActive) {
+                    val selectedIndex = if (inFolder) 1 else 0
+                    ScrollableTabRow(selectedTabIndex = selectedIndex, edgePadding = 0.dp,
+                        containerColor = MaterialTheme.colorScheme.surface) {
+                        Tab(selected = !inFolder, onClick = { if (inFolder) viewModel.backToFolders() },
+                            text = { Text("收藏夹") })
+                        Tab(selected = inFolder, onClick = {
+                            if (!inFolder) uiState.folders.firstOrNull()?.let(viewModel::selectFolder)
+                        }, text = {
+                            val folderTitle = if (inFolder) uiState.selectedFolderTitle else uiState.folders.first().title
+                            Text(folderTitle, Modifier.widthIn(max = 190.dp), maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        })
                     }
-                    AppBarSearchActions(searchState)
                 }
-            )
+            }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { padding ->
         when {
+            !loggedIn -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                EmptyPanel(Icons.Outlined.StarBorder, "我的收藏", "登录后可以查看和管理收藏夹", "去登录", onLogin)
+            }
             inFolder -> {
                 ResourceListView(
                     resources = uiState.resources,
@@ -167,8 +189,8 @@ fun FavoritesScreen(
     if (uiState.showCreateFolder) {
         CreateFolderDialog(
             creating = uiState.creatingFolder,
-            onConfirm = { title, intro, privacy ->
-                viewModel.createFavFolder(title, intro, privacy)
+            onConfirm = { folderTitle, intro, privacy ->
+                viewModel.createFavFolder(folderTitle, intro, privacy)
             },
             onDismiss = { viewModel.dismissCreateFolder() }
         )
@@ -223,7 +245,7 @@ private fun FolderListView(
     isLoading: Boolean,
     error: String?,
     covers: Map<Long, String>,
-    listState: LazyListState,
+    listState: LazyGridState,
     emptyText: String = "暂无收藏夹",
     onFolderClick: (FavFolder) -> Unit,
     onFolderLongClick: (FavFolder) -> Unit,
@@ -246,19 +268,15 @@ private fun FolderListView(
             }
         }
         else -> {
-            Box(modifier = modifier.fillMaxSize()) {
-                LazyColumn(
+            BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(gridColumns(maxWidth.value.toInt(), LocalDensity.current.fontScale)),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    item(key = "header") {
-                        Text(
-                            text = "共 ${folders.size} 个收藏夹",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                    }
                     items(folders, key = { it.id }) { folder ->
                         FolderCard(
                             folder = folder,
@@ -282,63 +300,32 @@ private fun FolderCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .combinedClickable(onClick = onClick, onLongClickLabel = "管理收藏夹", onLongClick = onLongClick),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (!coverUrl.isNullOrEmpty()) {
-                AsyncImage(
-                    model = fixPic(coverUrl),
-                    contentDescription = folder.title,
-                    modifier = Modifier.size(56.dp),
-                    contentScale = ContentScale.Crop
-                )
-                Spacer(modifier = Modifier.width(12.dp))
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            val layer = RoundedCornerShape(12.dp)
+            Box(Modifier.fillMaxWidth(.82f).height(28.dp).background(MaterialTheme.colorScheme.outlineVariant, layer))
+            Box(Modifier.padding(top = 5.dp).fillMaxWidth(.92f).height(28.dp)
+                .background(MaterialTheme.colorScheme.outline.copy(alpha = .42f), layer))
+            if (!coverUrl.isNullOrBlank()) {
+                Cover(coverUrl, "${folder.mediaCount} 个内容", Modifier.padding(top = 10.dp).fillMaxWidth())
             } else {
-                Icon(
-                    imageVector = Icons.Default.Folder,
-                    contentDescription = null,
-                    modifier = Modifier.size(56.dp),
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Spacer(modifier = Modifier.width(12.dp))
+                Box(Modifier.padding(top = 10.dp).fillMaxWidth().aspectRatio(16f / 9).clip(layer)
+                    .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Folder, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary)
+                }
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = folder.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "${folder.mediaCount} 个内容",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
+        }
+        Text(folder.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             val isPrivate = privacyFromAttr(folder.attr) == 1
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = if (isPrivate) Icons.Default.Lock else Icons.Default.LockOpen,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = privacyLabel(folder.attr),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Icon(if (isPrivate) Icons.Default.Lock else Icons.Default.LockOpen, null,
+                Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("${privacyLabel(folder.attr)} · ${folder.mediaCount} 个内容",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -350,7 +337,7 @@ private fun ResourceListView(
     isLoadingMore: Boolean,
     hasMore: Boolean,
     error: String?,
-    listState: LazyListState,
+    listState: LazyGridState,
     emptyText: String = "收藏夹为空",
     onLoadMore: () -> Unit,
     onVideoClick: (bvid: String) -> Unit,
@@ -388,16 +375,18 @@ private fun ResourceListView(
             }
         }
         else -> {
-            Box(modifier = modifier.fillMaxSize()) {
-                LazyColumn(
+            BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(gridColumns(maxWidth.value.toInt(), LocalDensity.current.fontScale)),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    item(key = "header") {
+                    item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
                         Text(
-                            text = "共 ${resources.size} 个视频",
+                            text = "已加载 ${resources.size} 个视频",
                             style = MaterialTheme.typography.titleMedium
                         )
                     }
@@ -407,9 +396,9 @@ private fun ResourceListView(
                         })
                     }
                     if (error != null && hasMore) {
-                        item { TextButton(onClick = onLoadMore) { Text("加载失败，点击重试") } }
+                        item(span = { GridItemSpan(maxLineSpan) }) { TextButton(onClick = onLoadMore) { Text("加载失败，点击重试") } }
                     } else if (isLoadingMore) {
-                        item {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
                             Box(
                                 modifier = Modifier.fillMaxWidth().padding(16.dp),
                                 contentAlignment = Alignment.Center
@@ -419,7 +408,7 @@ private fun ResourceListView(
                         }
                     }
                     if (!hasMore && resources.isNotEmpty()) {
-                        item {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
                             Box(
                                 modifier = Modifier.fillMaxWidth().padding(16.dp),
                                 contentAlignment = Alignment.Center
@@ -442,21 +431,14 @@ private fun ResourceListView(
 
 @Composable
 private fun ResourceCard(item: FavResourceItem, onClick: () -> Unit) {
-    DismissSelectionCard(
-        modifier = Modifier.fillMaxWidth(),
-        onClick = onClick,
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-    ) {
-        VideoCard(
-            spec = FavVideoSpec,
-            coverUrl = item.cover,
-            title = item.title,
-            author = item.upper.name,
-            playCount = item.cntInfo?.play ?: 0,
-            durationText = if (item.duration > 0) formatDuration(item.duration) else "",
-            pubdate = item.pubtime
-        )
-    }
+    val video = SearchVideoItem(
+        bvid = item.bvid, aid = item.aid, title = item.title, pic = item.cover,
+        author = item.upper.name, authorId = item.upper.mid, authorAvatar = item.upper.face,
+        playCount = item.cntInfo?.play ?: 0, danmakuCount = item.cntInfo?.danmaku ?: 0,
+        pubdate = item.pubtime, duration = if (item.duration > 0) formatDuration(item.duration) else "",
+        description = ""
+    )
+    VideoTile(video, progress = 0f, showDate = true, onClick = onClick)
 }
 
 @Composable

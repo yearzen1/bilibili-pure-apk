@@ -2,6 +2,7 @@ package com.bilibili.pure.ui.login
 
 import android.widget.Toast
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -51,39 +52,34 @@ fun PasswordLoginContent(
     }
 
     Column(
-        modifier = modifier.padding(24.dp),
+        modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(modifier = Modifier.height(32.dp))
-
-        Text(
-            text = "账号密码登录",
-            style = MaterialTheme.typography.headlineSmall
-        )
-
-        Spacer(modifier = Modifier.height(32.dp))
-
-        OutlinedTextField(
+        TextField(
+            colors = loginFieldColors(),
+            shape = RoundedCornerShape(12.dp),
             value = username,
             onValueChange = { username = it },
-            label = { Text("手机号/邮箱") },
+            placeholder = { Text("请输入手机号或邮箱") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        OutlinedTextField(
+        TextField(
+            colors = loginFieldColors(),
+            shape = RoundedCornerShape(12.dp),
             value = password,
             onValueChange = { password = it },
-            label = { Text("密码") },
+            placeholder = { Text("请输入密码") },
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(32.dp))
 
         Button(
             onClick = {
@@ -109,9 +105,10 @@ fun PasswordLoginContent(
                 }
             },
             enabled = !isLoading && username.isNotBlank() && password.isNotBlank(),
-            modifier = Modifier.fillMaxWidth()
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
         ) {
-            Text("登录")
+            Text("登录", style = MaterialTheme.typography.titleMedium)
         }
 
         if (isLoading) {
