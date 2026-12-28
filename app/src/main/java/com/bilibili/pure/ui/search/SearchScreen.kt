@@ -18,9 +18,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.input.pointer.*
-import kotlinx.coroutines.launch
-import kotlin.math.abs
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -286,7 +283,6 @@ private fun Results(
     state: SearchUiState, grid: LazyGridState, recent: List<RecentVideo>,
     columns: Int, inset: androidx.compose.ui.unit.Dp, showDate: Boolean, viewModel: SearchViewModel, onVideoClick: (String) -> Unit
 ) {
-    val scope = rememberCoroutineScope()
     val nearEnd by remember(grid, columns) {
         derivedStateOf {
             val info = grid.layoutInfo
@@ -298,39 +294,8 @@ private fun Results(
         if (nearEnd && state.hasMore && !state.isLoadingMore && state.error == null) viewModel.loadMore()
     }
     val progress = remember(recent) { recent.associate { it.bvid to it.progress.toFloat() / it.duration.coerceAtLeast(1L) } }
-    Box(Modifier.fillMaxSize()
-        .pointerInput(viewModel) {
-        awaitPointerEventScope {
-            var dragStartX = 0f
-            var dragStartY = 0f
-            var consuming = false
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                val change = event.changes.firstOrNull() ?: continue
-                when (event.type) {
-                    PointerEventType.Press -> {
-                        consuming = false
-                        dragStartX = change.position.x
-                        dragStartY = change.position.y
-                    }
-                    PointerEventType.Move -> {
-                        if (!consuming) {
-                            val dx = change.position.x - dragStartX
-                            val dy = change.position.y - dragStartY
-                            if (abs(dx) > abs(dy) * 2 && abs(dx) > viewConfiguration.touchSlop * 2) {
-                                consuming = true
-                                scope.launch {
-                                    if (dx > 0) viewModel.prevSort()
-                                    else viewModel.nextSort()
-                                }
-                            }
-                        }
-                        if (consuming) change.consume()
-                    }
-                    else -> {}
-                }
-            }
-        }
+    Box(Modifier.fillMaxSize().swipeTabs(viewModel, search = true) { step ->
+        if (step > 0) viewModel.nextSort() else viewModel.prevSort()
     }) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns), state = grid, modifier = Modifier.fillMaxSize(),

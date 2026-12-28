@@ -35,6 +35,7 @@ import com.bilibili.pure.domain.model.SeasonArchiveItem
 import com.bilibili.pure.domain.model.VideoInfo
 import com.bilibili.pure.domain.model.VideoPage
 import com.bilibili.pure.ui.common.Brand
+import com.bilibili.pure.ui.common.swipeTabs
 import com.bilibili.pure.ui.common.Cover
 import com.bilibili.pure.ui.common.DismissSelectionClickable
 import com.bilibili.pure.util.fixPic
@@ -143,7 +144,13 @@ internal fun WatchLayout(
             }
         }
         val panel: @Composable () -> Unit = {
-            Column(Modifier.fillMaxSize()) {
+            val swipe = if (!wide && selectedTab in 0..1) {
+                Modifier.swipeTabs(selectedTab) { step ->
+                    val target = selectedTab + step
+                    if (target in 0..1) onTab(target)
+                }
+            } else Modifier
+            Column(Modifier.fillMaxSize().then(swipe)) {
                 if (!wide && showEpisodes) {
                     Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(heading, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
