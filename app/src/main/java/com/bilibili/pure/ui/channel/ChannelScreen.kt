@@ -34,6 +34,7 @@ import com.bilibili.pure.domain.model.SeasonSummary
 import com.bilibili.pure.domain.model.SpaceAccInfo
 import com.bilibili.pure.domain.model.UserCardData
 import com.bilibili.pure.ui.common.ScrollToTopFab
+import com.bilibili.pure.ui.common.swipeTabPair
 import com.bilibili.pure.ui.detail.FollowAction
 import com.bilibili.pure.ui.detail.followActionForClick
 import com.bilibili.pure.ui.detail.followButtonLabel
@@ -162,7 +163,11 @@ fun ChannelScreen(
             if (previousMode != mode) listState.scrollToItem(0)
             previousMode = mode
         }
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+        val seasons = uiState.viewMode == ChannelViewMode.SEASONS
+        Box(modifier = Modifier.fillMaxSize().padding(padding)
+            .swipeTabPair(enabled = !inSearch && !inSeason, second = seasons) {
+                viewModel.switchMode(if (seasons) ChannelViewMode.VIDEOS else ChannelViewMode.SEASONS)
+            }) {
             ChannelBody(
                 uiState = uiState,
                 onVideoClick = onVideoClick,

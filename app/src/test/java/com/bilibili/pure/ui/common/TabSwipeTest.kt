@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TabSwipeTest {
+    @Test fun pairedTabsSwitchBothWaysWithoutWrapping() {
+        val left = swipe().finish(-90f, 1f)
+        val right = swipe().finish(90f, 1f)
+        assertTrue(canSwitchPair(false, left))
+        assertTrue(canSwitchPair(true, right))
+        assertFalse(canSwitchPair(true, left))
+        assertFalse(canSwitchPair(false, right))
+        assertFalse(canSwitchPair(false, swipe().finish(-5f, 120f)))
+    }
+
     private fun swipe(search: Boolean = false) = TabSwipe(8f, if (search) searchSwipeDistance(400f, 1f) else 48f)
 
     @Test fun detailMovesOneTabInEitherDirection() {

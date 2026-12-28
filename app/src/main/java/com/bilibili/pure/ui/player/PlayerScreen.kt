@@ -595,7 +595,7 @@ private fun PlayerContent(
                                     override fun onDoubleTap(e: MotionEvent): Boolean {
                                         val p = exoPlayer as? ExoPlayer ?: return true
                                         val from = p.currentPosition
-                                        val zone = doubleTapZone(e.x, view.width)
+                                        val zone = doubleTapZone(e.x, view.width, settings.doubleTapMode)
                                         if (zone == DoubleTapZone.PAUSE) {
                                             onTogglePlayback()
                                             return true
@@ -958,7 +958,7 @@ private fun PlayerContent(
                 uiState = uiState,
                 player = player,
                 speedCtl = speedCtl,
-                onDismiss = { activePanel = null },
+                dismissDialog = { activePanel = null },
                 onQualitySelected = onQualitySelected,
                 onSubtitleSelected = onSubtitleSelected,
                 onPageSelected = onPageSelected,

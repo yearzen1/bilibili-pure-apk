@@ -2,10 +2,12 @@ package com.bilibili.pure.domain.port
 
 import kotlinx.coroutines.flow.SharedFlow
 
+enum class DoubleTapMode { ZONES, PLAY_PAUSE, SEEK }
+
 interface SettingsPort {
     companion object {
         const val MIN_DANMAKU_TEXT_SCALE = 0.6f
-        const val MAX_DANMAKU_TEXT_SCALE = 1.8f
+        const val MAX_DANMAKU_TEXT_SCALE = 3f
     }
 
     var danmakuEnabled: Boolean
@@ -16,6 +18,7 @@ interface SettingsPort {
     var keepScreenOnWhilePlaying: Boolean
     var themeMode: Int
     var leftHandedFab: Boolean
+    var doubleTapMode: DoubleTapMode
     var wifiOnlyPlayback: Boolean
     var wifiOnlyDownload: Boolean
     var updatePromptedTag: String

@@ -1,11 +1,26 @@
 package com.bilibili.pure.ui.player
 
+import com.bilibili.pure.domain.port.DoubleTapMode
+
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlayerSeekGestureLogicTest {
+    @Test
+    fun playPauseModeIgnoresEdges() {
+        for (x in listOf(0f, 500f, 999f)) {
+            assertEquals(DoubleTapZone.PAUSE, doubleTapZone(x, 1000, DoubleTapMode.PLAY_PAUSE))
+        }
+    }
+
+    @Test
+    fun seekModeSplitsAtCenter() {
+        assertEquals(DoubleTapZone.BACKWARD, doubleTapZone(499f, 1000, DoubleTapMode.SEEK))
+        assertEquals(DoubleTapZone.FORWARD, doubleTapZone(500f, 1000, DoubleTapMode.SEEK))
+        assertEquals(DoubleTapZone.PAUSE, doubleTapZone(0f, 0, DoubleTapMode.SEEK))
+    }
 
     @Test
     fun fullWidthDragCoversNinetySeconds() {

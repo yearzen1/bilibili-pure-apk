@@ -51,9 +51,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -61,6 +63,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.Player
 import com.bilibili.pure.domain.port.SettingsPort
+import com.bilibili.pure.domain.port.DoubleTapMode
 import com.bilibili.pure.ui.common.LocalSettings
 import com.bilibili.pure.domain.model.QualityOption
 import com.bilibili.pure.domain.model.SubtitleTrack
@@ -81,12 +84,19 @@ fun PlayerPopupHost(
     uiState: PlayerUiState,
     player: Player,
     speedCtl: SpeedController,
-    onDismiss: () -> Unit,
+    dismissDialog: () -> Unit,
     onPageSelected: (VideoPage) -> Unit,
     onQualitySelected: (QualityOption) -> Unit,
     onSubtitleSelected: (SubtitleTrack?) -> Unit,
     onSpeedSelected: (Float) -> Unit
 ) {
+    val settings = LocalSettings.current
+    var page by remember(type) { mutableStateOf(type) }
+    val rootScroll = rememberScrollState()
+    val onDismiss: () -> Unit = {
+        val parent = PlayerPanelConfig.previousPanel(type, page)
+        if (parent == null) dismissDialog() else page = parent
+    }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -105,7 +115,6 @@ fun PlayerPopupHost(
         ) {
             val panelInteraction = remember { MutableInteractionSource() }
             val side = maxWidth >= 600.dp || maxWidth > maxHeight
-            var page by remember(type) { mutableStateOf(type) }
             Surface(
                 modifier = Modifier
                     .align(if (side) Alignment.CenterEnd else Alignment.BottomCenter)
@@ -123,7 +132,7 @@ fun PlayerPopupHost(
                 Column(
                     modifier = Modifier
                         .systemBarsPadding()
-                        .verticalScroll(key(page) { rememberScrollState() })
+                        .verticalScroll(if (page == type) rootScroll else key(page) { rememberScrollState() })
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -146,7 +155,7 @@ fun PlayerPopupHost(
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         options.forEach { quality ->
                                             PanelChip(quality.description, quality == uiState.currentQuality,
-                                                Modifier.weight(1f)) {
+                                                Modifier.weight(1f), fitQualityLabel = true) {
                                                 onQualitySelected(quality)
                                                 onDismiss()
                                             }
@@ -155,6 +164,9 @@ fun PlayerPopupHost(
                                 }
                             }
                             HorizontalDivider(color = PanelDivider)
+                            PanelMenuRow("双击操作", false, detail = settings.doubleTapMode.label()) {
+                                page = PlayerPanelType.DOUBLE_TAP
+                            }
                             if (uiState.availableSubtitles.isNotEmpty()) {
                                 PanelMenuRow("字幕", false, badge = uiState.currentSubtitle?.lanDoc ?: "关闭") {
                                     page = PlayerPanelType.SUBTITLE
@@ -166,6 +178,23 @@ fun PlayerPopupHost(
                             PanelMenuRow("音频轨道", false) { page = PlayerPanelType.AUDIO }
                             if (uiState.pages.size > 1) {
                                 PanelMenuRow("选集", false, badge = "共 ${uiState.pages.size} 集") { page = PlayerPanelType.PAGES }
+                            }
+                        }
+                        PlayerPanelType.DOUBLE_TAP -> {
+                            PanelHeader("双击操作", "选择后立即生效", onDismiss)
+                            DoubleTapMode.values().forEach { mode ->
+                                PanelMenuRow(
+                                    label = mode.label(),
+                                    selected = settings.doubleTapMode == mode,
+                                    detail = when (mode) {
+                                        DoubleTapMode.ZONES -> "左侧快退，中间播放或暂停，右侧快进"
+                                        DoubleTapMode.PLAY_PAUSE -> "双击画面任意位置切换播放状态"
+                                        DoubleTapMode.SEEK -> "左半屏快退 10 秒，右半屏快进 15 秒"
+                                    }
+                                ) {
+                                    settings.doubleTapMode = mode
+                                    onDismiss()
+                                }
                             }
                         }
                         PlayerPanelType.PAGES -> {
@@ -202,6 +231,12 @@ fun PlayerPopupHost(
             }
         }
     }
+}
+
+private fun DoubleTapMode.label() = when (this) {
+    DoubleTapMode.ZONES -> "分区操作（默认）"
+    DoubleTapMode.PLAY_PAUSE -> "播放 / 暂停"
+    DoubleTapMode.SEEK -> "快退 / 快进"
 }
 
 @Composable
@@ -306,12 +341,29 @@ private fun PanelBadge(text: String) {
     }
 }
 
+private fun Modifier.fitQualityLabel() = padding(horizontal = 4.dp).layout { measurable, constraints ->
+    // Measure the full line before Compose can wrap and discard the resolution.
+    val line = measurable.measure(Constraints())
+    val scale = PlayerPanelConfig.qualityLabelScale(
+        line.width, line.height, constraints.maxWidth, constraints.maxHeight
+    )
+    val width = (line.width * scale).roundToInt()
+    val height = (line.height * scale).roundToInt()
+    layout(width, height) {
+        line.placeWithLayer((width - line.width) / 2, (height - line.height) / 2) {
+            scaleX = scale
+            scaleY = scale
+        }
+    }
+}
+
 @Composable
 private fun PanelChip(
     label: String,
     selected: Boolean,
     modifier: Modifier = Modifier,
     height: Dp = 40.dp,
+    fitQualityLabel: Boolean = false,
     onClick: () -> Unit
 ) {
     Box(
@@ -324,8 +376,9 @@ private fun PanelChip(
     ) {
         Text(
             text = label,
+            modifier = if (fitQualityLabel) Modifier.fitQualityLabel() else Modifier,
             color = if (selected) PanelAccentDark else PanelText.copy(alpha = 0.82f),
-            fontSize = 14.sp,
+            fontSize = if (fitQualityLabel) 12.sp else 14.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1
         )
@@ -575,7 +628,7 @@ private fun DanmakuPanelContent(onClose: () -> Unit) {
                 value = textScale,
                 onValueChange = { settings.danmakuTextScale = it },
                 valueRange = SettingsPort.MIN_DANMAKU_TEXT_SCALE..SettingsPort.MAX_DANMAKU_TEXT_SCALE,
-                steps = 23,
+                steps = PlayerPanelConfig.DANMAKU_TEXT_STEPS,
                 colors = SliderDefaults.colors(
                     thumbColor = PanelAccent,
                     activeTrackColor = PanelAccent,

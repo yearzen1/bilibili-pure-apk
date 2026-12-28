@@ -7,6 +7,13 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlin.math.abs
 
+internal fun canSwitchPair(second: Boolean, step: Int) = step == (if (second) -1 else 1)
+
+internal fun Modifier.swipeTabPair(enabled: Boolean, second: Boolean, onSwitch: () -> Unit): Modifier =
+    if (!enabled) this else swipeTabs(second) { step ->
+        if (canSwitchPair(second, step)) onSwitch()
+    }
+
 internal fun searchSwipeDistance(width: Float, density: Float) =
     (width * .22f).coerceIn(80f * density, 128f * density)
 

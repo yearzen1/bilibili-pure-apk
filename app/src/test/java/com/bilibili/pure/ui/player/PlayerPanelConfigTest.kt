@@ -5,6 +5,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlayerPanelConfigTest {
+    @Test
+    fun `nested panels return to settings but direct panels close`() {
+        val root = PlayerPanelType.SETTINGS
+        for (page in PlayerPanelType.values()) {
+            assertEquals(null, PlayerPanelConfig.previousPanel(page, page))
+            if (page != root) assertEquals(root, PlayerPanelConfig.previousPanel(root, page))
+        }
+    }
+
+    @Test
+    fun `quality label fits narrow chips and large fonts without enlarging short labels`() {
+        assertEquals(0.8f, PlayerPanelConfig.qualityLabelScale(300, 60, 240, 94), 0.001f)
+        assertEquals(0.5f, PlayerPanelConfig.qualityLabelScale(160, 100, 240, 50), 0.001f)
+        assertEquals(1f, PlayerPanelConfig.qualityLabelScale(120, 48, 240, 94), 0.001f)
+    }
 
     @Test
     fun `formats speed labels with one or two decimals`() {
@@ -33,7 +48,8 @@ class PlayerPanelConfigTest {
     @Test
     fun `clamps custom danmaku text scale`() {
         assertEquals(0.6f, PlayerPanelConfig.clampDanmakuTextScale(0.3f), 0.01f)
-        assertEquals(1.8f, PlayerPanelConfig.clampDanmakuTextScale(2.4f), 0.01f)
+        assertEquals(2.4f, PlayerPanelConfig.clampDanmakuTextScale(2.4f), 0.01f)
+        assertEquals(3f, PlayerPanelConfig.clampDanmakuTextScale(3.5f), 0.01f)
         assertEquals(1.25f, PlayerPanelConfig.clampDanmakuTextScale(1.25f), 0.01f)
     }
 

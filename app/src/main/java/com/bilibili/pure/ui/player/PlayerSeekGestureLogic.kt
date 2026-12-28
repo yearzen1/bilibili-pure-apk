@@ -1,5 +1,7 @@
 package com.bilibili.pure.ui.player
 
+import com.bilibili.pure.domain.port.DoubleTapMode
+
 /** 双击落点所在区域，决定双击行为。 */
 enum class DoubleTapZone { BACKWARD, PAUSE, FORWARD }
 
@@ -24,9 +26,12 @@ fun seekDeltaMs(dx: Float, viewWidth: Int): Long {
     return (dx / viewWidth * FULL_WIDTH_SEEK_MS).toLong()
 }
 
-/** 按触摸点 x 判定双击区域：左 30% 快退、中间暂停、右 30% 快进。 */
-fun doubleTapZone(x: Float, viewWidth: Int): DoubleTapZone {
-    if (viewWidth <= 0) return DoubleTapZone.PAUSE
+/** 默认左 30% 快退、中间暂停、右 30% 快进；独立模式覆盖原分区。 */
+fun doubleTapZone(x: Float, viewWidth: Int, mode: DoubleTapMode = DoubleTapMode.ZONES): DoubleTapZone {
+    if (viewWidth <= 0 || mode == DoubleTapMode.PLAY_PAUSE) return DoubleTapZone.PAUSE
+    if (mode == DoubleTapMode.SEEK) {
+        return if (x < viewWidth / 2f) DoubleTapZone.BACKWARD else DoubleTapZone.FORWARD
+    }
     val ratio = x / viewWidth
     return when {
         ratio < EDGE_ZONE_RATIO -> DoubleTapZone.BACKWARD

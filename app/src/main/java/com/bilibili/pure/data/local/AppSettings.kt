@@ -2,6 +2,7 @@ package com.bilibili.pure.data.local
 
 import android.content.Context
 import com.bilibili.pure.domain.port.SettingsPort
+import com.bilibili.pure.domain.port.DoubleTapMode
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -15,6 +16,7 @@ class AppSettings(context: Context) : SettingsPort {
         const val KEY_WIFI_ONLY_DOWNLOAD = "wifi_only_download"
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_LEFT_HANDED_FAB = "left_handed_fab"
+        const val KEY_DOUBLE_TAP_MODE = "double_tap_mode"
         const val KEY_UPDATE_PROMPTED_TAG = "update_prompted_tag"
         const val KEY_KEEP_SCREEN_ON = "keep_screen_on_while_playing"
         const val KEY_DANMAKU_ENABLED = "danmaku_enabled"
@@ -28,6 +30,19 @@ class AppSettings(context: Context) : SettingsPort {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private var themeModeState by mutableIntStateOf(0)
+    private var doubleTapState by mutableStateOf(
+        prefs.getString(KEY_DOUBLE_TAP_MODE, null).let { saved ->
+            DoubleTapMode.values().firstOrNull { it.name == saved } ?: DoubleTapMode.ZONES
+        }
+    )
+
+    override var doubleTapMode: DoubleTapMode
+        get() = doubleTapState
+        set(value) {
+            doubleTapState = value
+            prefs.edit().putString(KEY_DOUBLE_TAP_MODE, value.name).apply()
+        }
+
     private var leftHandedFabState by mutableStateOf(prefs.getBoolean(KEY_LEFT_HANDED_FAB, false))
 
     override var leftHandedFab: Boolean
@@ -77,7 +92,7 @@ class AppSettings(context: Context) : SettingsPort {
             prefs.edit().putFloat(KEY_DANMAKU_OPACITY, danmakuOpacityState).apply()
         }
 
-    /** 弹幕字号缩放，1f 为标准字号，支持 0.6–1.8 自定义。 */
+    /** 弹幕字号缩放，1f 为标准字号。 */
     override var danmakuTextScale: Float
         get() = danmakuTextScaleState
         set(value) {

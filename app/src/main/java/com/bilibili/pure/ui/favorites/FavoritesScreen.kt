@@ -38,6 +38,7 @@ import com.bilibili.pure.ui.common.Cover
 import com.bilibili.pure.ui.common.EmptyPanel
 import com.bilibili.pure.ui.common.gridColumns
 import com.bilibili.pure.ui.common.ScrollToTopFab
+import com.bilibili.pure.ui.common.swipeTabPair
 import com.bilibili.pure.ui.common.VideoTile
 import com.bilibili.pure.ui.common.rememberAppBarSearchState
 import com.bilibili.pure.util.formatDuration
@@ -60,6 +61,12 @@ fun FavoritesScreen(
 
     val inFolder = uiState.selectedFolderId != null
     val searchActive = searchState.isSearching || uiState.searchKeyword != null
+    val showTabs = loggedIn && uiState.folders.isNotEmpty() && !searchActive
+
+    fun switchFolderTab() {
+        if (inFolder) viewModel.backToFolders()
+        else uiState.folders.firstOrNull()?.let(viewModel::selectFolder)
+    }
 
     LaunchedEffect(loggedIn) {
         if (loggedIn) viewModel.loadFolders()
@@ -125,14 +132,14 @@ fun FavoritesScreen(
                         }
                     }
                 )
-                if (loggedIn && uiState.folders.isNotEmpty() && !searchActive) {
+                if (showTabs) {
                     val selectedIndex = if (inFolder) 1 else 0
                     ScrollableTabRow(selectedTabIndex = selectedIndex, edgePadding = 0.dp,
                         containerColor = MaterialTheme.colorScheme.surface) {
-                        Tab(selected = !inFolder, onClick = { if (inFolder) viewModel.backToFolders() },
+                        Tab(selected = !inFolder, onClick = { if (inFolder) switchFolderTab() },
                             text = { Text("收藏夹") })
                         Tab(selected = inFolder, onClick = {
-                            if (!inFolder) uiState.folders.firstOrNull()?.let(viewModel::selectFolder)
+                            if (!inFolder) switchFolderTab()
                         }, text = {
                             val folderTitle = if (inFolder) uiState.selectedFolderTitle else uiState.folders.first().title
                             Text(folderTitle, Modifier.widthIn(max = 190.dp), maxLines = 1,
@@ -144,6 +151,8 @@ fun FavoritesScreen(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { padding ->
+        val content = Modifier.padding(padding).fillMaxSize()
+            .swipeTabPair(enabled = showTabs, second = inFolder, onSwitch = ::switchFolderTab)
         when {
             !loggedIn -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 EmptyPanel(Icons.Outlined.StarBorder, "我的收藏", "登录后可以查看和管理收藏夹", "去登录", onLogin)
@@ -159,7 +168,7 @@ fun FavoritesScreen(
                     emptyText = if (uiState.searchKeyword != null) "未找到相关视频" else "收藏夹为空",
                     onLoadMore = { viewModel.loadMore() },
                     onVideoClick = onVideoClick,
-                    modifier = Modifier.padding(padding)
+                    modifier = content
                 )
             }
             else -> {
@@ -180,7 +189,7 @@ fun FavoritesScreen(
                         viewModel.selectFolder(it)
                     },
                     onFolderLongClick = { longPressFolder = it },
-                    modifier = Modifier.padding(padding)
+                    modifier = content
                 )
             }
         }

@@ -105,7 +105,7 @@ private fun Controls() {
         ToggleRow("显示弹幕", settings.danmakuEnabled) { settings.danmakuEnabled = it }
         Scale("不透明度", settings.danmakuOpacity, 0.1f..1f) { settings.danmakuOpacity = it }
         Scale("字号", settings.danmakuTextScale, SettingsPort.MIN_DANMAKU_TEXT_SCALE..SettingsPort.MAX_DANMAKU_TEXT_SCALE,
-            steps = 23) { settings.danmakuTextScale = it }
+            steps = PlayerPanelConfig.DANMAKU_TEXT_STEPS) { settings.danmakuTextScale = it }
         Text("显示区域", Modifier.padding(top = 14.dp, bottom = 10.dp), style = MaterialTheme.typography.bodyLarge)
         Row(Modifier.fillMaxWidth().selectableGroup().clip(RoundedCornerShape(12.dp)).background(colors.surfaceVariant)) {
             for ((ratio, label) in PlayerPanelConfig.DANMAKU_AREAS) {
