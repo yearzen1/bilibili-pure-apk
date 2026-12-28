@@ -1,11 +1,12 @@
 package com.bilibili.pure.data.download
 
-import okhttp3.Call
 import com.bilibili.pure.domain.model.DownloadInfo
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import okhttp3.Call
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Request
 
 internal suspend fun transferVideo(
@@ -39,6 +40,13 @@ internal suspend fun transferVideo(
             if (it.request.header("Range") != null) startBytes else 0,
             it.code, it.header("Content-Range"), body.contentLength(), info.totalSize
         )
+        // CDN 可能以 200 返回错误页。仅拒绝明确的文本和错误文档，兼容未标明类型的媒体。
+        val type = it.header("Content-Type")?.toMediaTypeOrNull() ?: body.contentType()
+        if (type != null && (type.type == "text" || type.subtype == "xhtml+xml" ||
+                type.subtype == "json" || type.subtype.endsWith("+json"))
+        ) {
+            throw IOException("Unexpected document response for video transfer")
+        }
         onPlan(plan)
         plan.write(file, body.byteStream()) { size, speed ->
             onProgress(size, plan.total, speed)
