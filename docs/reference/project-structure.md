@@ -1,6 +1,6 @@
 # 项目结构
 
-单模块 Android 应用（`app/`），包名前缀 `com.bilibili.pure`，源码 68 个 Kotlin 文件，按「数据 / UI / 工具」三层组织。
+单模块 Android 应用（`app/`），包名前缀 `com.bilibili.pure`，按「数据 / UI / 工具」三层组织。
 
 ## 包结构
 
@@ -33,7 +33,7 @@ app/src/main/java/com/bilibili/pure/
 | 层 | 职责 | 约束 |
 | --- | --- | --- |
 | `data/api` | Retrofit 声明 + 统一网络栈 | 只放接口与拦截器，不写业务判断 |
-| `data/repository` | 业务编排、降级（如关注状态三级 fallback） | 返回 `Result`/可空模型，不接触 Android UI |
+| `data/repository` | 按业务拆分的 API 访问和响应转换 | 返回 `Result`/可空模型，不接触 Android UI |
 | `data/local` | 本地持久化与轻量状态 | 统一入口，避免散落 SharedPreferences |
 | `ui/*Screen` | Compose 界面与交互 | 不直接发网络请求，通过 ViewModel |
 | `ui/*ViewModel` | 状态（StateFlow/Compose State）+ 调用 repository | 不持有 View/Context（除 AndroidViewModel） |
@@ -45,7 +45,7 @@ app/src/main/java/com/bilibili/pure/
 | --- | --- |
 | `data/api/BilibiliApi.kt` | OkHttp 客户端：UA 分流、HTTP/1.1、browser headers、Cookie、WBI 签名、限流与重试 |
 | `data/api/PassportApi.kt` | 登录相关接口（二维码、短信、密码、极验） |
-| `data/repository/BilibiliRepository.kt` | 全部业务请求编排，含关注/收藏状态查询与进度上报 |
+| `data/repository/` | Auth、Search、Playback、History、Comment、Channel、Favorite 七个仓库，共用 requestResult 传播协程取消 |
 | `data/model/Models.kt` | `PlayUrlInfo`/`DashData`/`QualityOption`/`DownloadInfo`/`HistoryItem` 等 |
 | `data/download/DownloadManager.kt` | OkHttp 流式下载、暂停/续传、元数据持久化 |
 | `data/download/DownloadService.kt` | 前台服务 + 进度通知 |
@@ -64,7 +64,7 @@ app/src/main/java/com/bilibili/pure/
 ### 搜索 → 详情 → 播放
 
 ```
-SearchScreen → SearchViewModel → BilibiliRepository.searchVideos()
+SearchScreen → SearchViewModel → SearchPager → SearchRepository.search()
     → Routes.detail(bvid) → DetailScreen → DetailViewModel
         → Routes.player(bvid, cid) → PlayerScreen → PlayerViewModel.load()
             → getPlayUrlDash() (fnval=16) → ExoPlayer MergingMediaSource(视频+音频)
@@ -73,7 +73,7 @@ SearchScreen → SearchViewModel → BilibiliRepository.searchVideos()
 ### 下载
 
 ```
-详情页/下载页 → DownloadManager.enqueue()
+详情页 → DownloadActions → DownloadManager.startBatchDownload() → DownloadQueueCoordinator
     → DownloadService（前台服务 + 通知）→ OkHttp 写 externalFilesDir("downloads")
     → SharedPreferences 存元数据 → DownloadsScreen 列表 → 本地 file:// 播放
 ```
@@ -82,7 +82,7 @@ SearchScreen → SearchViewModel → BilibiliRepository.searchVideos()
 
 ```
 播放中每 30s / 暂停 / 退出 / 切 P
-    → PlayerViewModel.reportProgress(aid, cid, progress, duration)
+    → PlayerViewModel.reportProgress(aid, cid, progress, duration) → 应用级 ProgressSync
         → 在线：POST x/v2/history/report（需 csrf）
         → 失败：PendingReportManager 入队，App 启动或进入播放页时补传
         → 无论成败：PlaybackProgressManager 本地保存

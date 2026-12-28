@@ -15,7 +15,7 @@ B 站官方客户端的播放页依赖 WebView + H5 播放器，功能齐全但�
 | UI | Jetpack Compose + Material3 | 状态驱动，播放器控制栏可用状态更新而非 `findViewWithTag` |
 | 导航 | Navigation Compose | 单 Activity 路由表，参数集中在 `Routes` |
 | 二维码 | ZXing 3.5 | 扫码登录生成二维码 |
-| 下载 | OkHttp 流式写文件 + 前台服务 | 不需要额外下载库；前台服务保证后台不被杀 |
+| 下载 | OkHttp 流式写文件 + 前台服务 | 不需要额外下载库；前台服务提供通知，进程重启后允许手动恢复 |
 
 ## 分层
 
@@ -25,8 +25,9 @@ Compose Screen  ──观察状态──▶  ViewModel  ──调用──▶  R
      └──用户事件──────────────────┘                 data/local（持久化）
 ```
 
-- **Screen 不碰网络**：所有请求经 ViewModel → Repository，屏幕只负责渲染与事件。
-- **Repository 做降级**：B 站部分接口有反爬（如 `space/acc/info` 返回 `-401`），Repository 里实现三级 fallback，UI 无感知。
+- 搜索、详情、登录和播放的业务请求由 ViewModel 协调。详情页用 DownloadActions 准备画质和入队，单 P 与批量下载共用下载队列。
+- 仓库按业务分为 Auth、Search、Playback、History、Comment、Channel、Favorite。requestResult 将普通异常转换为失败，取消异常继续向上传播。
+- 列表页通过 QueryRunner 取消上一次查询并在提交前检查任务状态。播放器以请求代次隔离选集和字幕，进度归属以实际绑定的媒体为准。
 - **纯逻辑可测**：判断、解析、状态机抽成无 Android 依赖的函数（如 `KeepScreenOnLogic`、`CommentScrollAnchor`、`SubtitleParser`），配 JVM 单测。
 
 ## 关键取舍
@@ -53,11 +54,11 @@ Compose Screen  ──观察状态──▶  ViewModel  ──调用──▶  R
 
 ### 无 Robolectric
 
-依赖 Android 环境的行为（播放器、WebView、SharedPreferences）不写单测，改由装机 + `adb logcat` 验证；纯逻辑全部单测覆盖。这是精度与成本的折中。
+依赖 Android 环境的行为（播放器、WebView、SharedPreferences）不写单测，改由装机 + `adb logcat` 验证；核心纯逻辑由 JVM 测试验证。这是精度与成本的折中。
 
 ## 数据与状态
 
-- **登录态**：`SESSDATA` / `bili_jct` / `DedeUserID` 存 SharedPreferences，`BilibiliApp` 启动时恢复。
+- **登录态**：`SESSDATA` / `bili_jct` / `DedeUserID` 存 SharedPreferences，`SessionStore` 统一恢复、提交和清理凭证。
 - **设置**：`AppSettings` 单例封装 `bili_settings`，读写集中，部分项用 Compose `mutableStateOf` 承载以便即时重组。
 - **播放进度**：服务端（`x/v2/history/report`）+ 本地（`PlaybackProgressManager`）双写，失败入队补传。
 - **列表状态**：ViewModel 内 `StateFlow`/Compose State，分页游标与去重逻辑在 ViewModel 完成（如搜索结果按 BVID 去重）。

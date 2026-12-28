@@ -49,7 +49,7 @@ WAF 会检查 TLS 指纹与 HTTP/2 ALPN 特征，OkHttp 默认的 HTTP/2 + 特�
 B 站对高频请求会返回 429/412。客户端串行限流 + 指数退避：
 
 - 所有 `api.bilibili.com` / `passport.bilibili.com` 请求间隔不小于 300ms。
-- 429 从 1s 起、412 从 2s 起指数退避，最多重试 3 次；若响应带 `Retry-After` 则以其为准。
+- RetryInterceptor 仅对 GET 和 HEAD 处理 HTTP 429 和 412，最多额外尝试三次。没有 Retry-After 时分别从 1 秒和 2 秒开始退避。等待值支持秒数和 GMT 日期，遇到无效值或等待超过 30 秒时直接返回响应。
 
 这也解释了为什么批量接口（关注列表分页、补传队列）不会打爆风控。
 

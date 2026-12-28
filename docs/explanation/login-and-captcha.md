@@ -22,7 +22,7 @@ B 站 Web 端登录有三条路径，风控强度依次升高：
 | `bili_jct` | CSRF Token，写接口的 `csrf` 字段必须等于它 |
 | `DedeUserID` | 用户 UID |
 
-扫码登录从轮询返回的 `url` 查询参数中直接提取；短信/密码登录由接口下发会话 Cookie。拿到后写入 `BilibiliApi.setLoginCookies(...)` 与 SharedPreferences（`bili_prefs`），`BilibiliApp` 启动时恢复，因此重启无需重新登录。
+扫码登录从轮询返回的 `url` 查询参数中直接提取；短信/密码登录由接口下发会话 Cookie。三种方式都在 LoginViewModel 中校验本次登录仍然有效，再交给 SessionStore 写入原有的 SharedPreferences（bili_prefs）。切换登录方式会取消二维码轮询。
 
 ## 扫码登录时序
 
