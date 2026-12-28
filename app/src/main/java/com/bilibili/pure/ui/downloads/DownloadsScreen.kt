@@ -21,6 +21,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.ui.platform.LocalContext
@@ -277,6 +282,7 @@ private val DownloadListItem.key: String
         is DownloadListItem.Group -> "group_${group.bvid}"
     }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StorageSummary(downloaded: Long) {
     val context = LocalContext.current
@@ -291,16 +297,39 @@ private fun StorageSummary(downloaded: Long) {
         shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("下载已用 " + formatFileSize(downloaded), style = MaterialTheme.typography.labelLarge)
-                free?.let { Text("可用 " + formatFileSize(it), style = MaterialTheme.typography.labelLarge) }
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                StorageMetric("下载已用", downloaded, Alignment.Start, Modifier.padding(end = 12.dp))
+                free?.let { StorageMetric("可用空间", it, Alignment.End) }
             }
             free?.let {
                 val fraction = downloaded.toFloat() / (downloaded + it).coerceAtLeast(1)
-                LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().height(8.dp),
+                LinearProgressIndicator(progress = { fraction },
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
                     trackColor = MaterialTheme.colorScheme.outlineVariant)
             }
         }
+    }
+}
+
+@Composable
+private fun StorageMetric(label: String, bytes: Long, alignment: Alignment.Horizontal, modifier: Modifier = Modifier) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val size = formatFileSize(bytes, "\u00a0")
+    val value = buildAnnotatedString {
+        append(size)
+        val unitStart = size.indexOf('\u00a0') + 1
+        if (unitStart > 0) {
+            addStyle(SpanStyle(color = muted, fontSize = 12.sp, fontWeight = FontWeight.Normal), unitStart, length)
+        }
+    }
+    Column(modifier, horizontalAlignment = alignment, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = muted)
+        Text(value, color = MaterialTheme.colorScheme.onSurface, fontSize = 18.sp,
+            lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -400,10 +429,10 @@ private fun DownloadItem(
 internal fun formatFileSize(bytes: Long, separator: String = ""): String {
     if (bytes < 0) return "未知大小"
     return when {
-        bytes < 1024 -> "${bytes}B"
-        bytes < 1024 * 1024 -> "%.1fKB".format(bytes / 1024.0)
-        bytes < 1024 * 1024 * 1024 -> "%.1fMB".format(bytes / (1024.0 * 1024))
-        else -> "%.2fGB".format(bytes / (1024.0 * 1024 * 1024))
+        bytes < 1024 -> "$bytes${separator}B"
+        bytes < 1024 * 1024 -> "%.1f".format(bytes / 1024.0) + separator + "KB"
+        bytes < 1024 * 1024 * 1024 -> "%.1f".format(bytes / (1024.0 * 1024)) + separator + "MB"
+        else -> "%.2f".format(bytes / (1024.0 * 1024 * 1024)) + separator + "GB"
     }
 }
 
