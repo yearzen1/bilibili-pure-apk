@@ -1,4 +1,4 @@
-package com.bilibili.pure.ui.detail
+package com.bilibili.pure.domain.detail
 
 import com.bilibili.pure.domain.model.CommentContent
 import com.bilibili.pure.domain.model.CommentCursor

@@ -1,4 +1,4 @@
-package com.bilibili.pure.data.local
+package com.bilibili.pure.domain.progress
 
 data class PendingReportEntry(
     val aid: Long,
@@ -11,7 +11,7 @@ enum class QueueAction { NONE, ADD, REMOVE }
 
 /**
  * Pure logic for the offline-report retry queue: dedup per (aid, cid),
- * bounded size, simple line-based serialization, and stop-on-first-failure flush.
+ * bounded size, and stop-on-first-failure flush.
  * No Android dependencies so it stays unit-testable.
  */
 object PendingReportLogic {
@@ -38,24 +38,6 @@ object PendingReportLogic {
     fun remove(entries: List<PendingReportEntry>, aid: Long, cid: Long): List<PendingReportEntry> {
         val key = entryKey(aid, cid)
         return entries.filterNot { entryKey(it.aid, it.cid) == key }
-    }
-
-    fun serialize(entries: List<PendingReportEntry>): String =
-        entries.joinToString("\n") { "${it.aid}|${it.cid}|${it.progress}|${it.ts}" }
-
-    fun deserialize(raw: String?): List<PendingReportEntry> {
-        if (raw.isNullOrBlank()) return emptyList()
-        return raw.lineSequence()
-            .mapNotNull { line ->
-                val parts = line.split("|")
-                if (parts.size != 4) return@mapNotNull null
-                val aid = parts[0].toLongOrNull() ?: return@mapNotNull null
-                val cid = parts[1].toLongOrNull() ?: return@mapNotNull null
-                val progress = parts[2].toLongOrNull() ?: return@mapNotNull null
-                val ts = parts[3].toLongOrNull() ?: return@mapNotNull null
-                PendingReportEntry(aid, cid, progress, ts)
-            }
-            .toList()
     }
 
     fun newestFirst(entries: List<PendingReportEntry>): List<PendingReportEntry> =

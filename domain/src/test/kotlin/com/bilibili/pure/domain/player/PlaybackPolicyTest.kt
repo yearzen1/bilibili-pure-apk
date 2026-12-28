@@ -1,7 +1,6 @@
-package com.bilibili.pure.ui.player
+package com.bilibili.pure.domain.player
 
 import com.bilibili.pure.domain.model.*
-import com.bilibili.pure.domain.player.*
 import org.junit.Assert.*
 import org.junit.Test
 

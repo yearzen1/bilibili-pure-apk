@@ -12,7 +12,7 @@ import coil.decode.ImageDecoderDecoder
 import com.bilibili.pure.data.api.BilibiliClient
 import com.bilibili.pure.data.download.DownloadManager
 import com.bilibili.pure.data.local.PendingReportManager
-import com.bilibili.pure.data.local.ProgressSync
+import com.bilibili.pure.domain.progress.ProgressSync
 import com.bilibili.pure.data.local.SessionStore
 import com.bilibili.pure.data.repository.PlaybackRepository
 import com.bilibili.pure.data.repository.HistoryRepository

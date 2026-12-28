@@ -1,15 +1,15 @@
-package com.bilibili.pure.data.local
+package com.bilibili.pure.domain.progress
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /** UI 线程接收事件，网络请求可挂起。一次只确认一个快照，避免旧成功删除新进度。 */
-class ProgressSync(
-    private val session: () -> LoginSession?,
+class ProgressSync<Owner : Any>(
+    private val session: () -> Owner?,
     private val pending: () -> List<PendingReportEntry>,
     private val add: (Long, Long, Long) -> Unit,
     private val remove: (Long, Long) -> Unit,
-    private val send: suspend (LoginSession, Long, Long, Long) -> Boolean
+    private val send: suspend (Owner, Long, Long, Long) -> Boolean
 ) {
     private val lock = Mutex()
 

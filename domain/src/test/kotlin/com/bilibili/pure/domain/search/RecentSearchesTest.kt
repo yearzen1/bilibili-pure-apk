@@ -1,7 +1,5 @@
-package com.bilibili.pure.ui.search
+package com.bilibili.pure.domain.search
 
-import com.bilibili.pure.domain.search.RecentSearches
-import com.bilibili.pure.domain.search.SearchHistoryPort
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

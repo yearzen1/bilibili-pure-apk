@@ -7,7 +7,7 @@ import com.bilibili.pure.BilibiliApp
 import com.bilibili.pure.domain.port.SessionPort
 import com.bilibili.pure.domain.download.DownloadActions
 import com.bilibili.pure.domain.lists.extractFolderCovers
-import com.bilibili.pure.domain.model.CommentCursor
+import com.bilibili.pure.domain.detail.*
 import com.bilibili.pure.domain.model.CommentItem
 import com.bilibili.pure.domain.model.FavFolder
 import com.bilibili.pure.domain.model.SeasonArchiveItem
@@ -23,63 +23,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-
-internal fun appendUniqueComments(
-    existing: List<CommentItem>,
-    incoming: List<CommentItem>
-): List<CommentItem> = (existing + incoming).distinctBy { it.rpid }
-
-internal data class CommentPageState(
-    val nextCursor: Int,
-    val hasMore: Boolean
-)
-
-internal fun resolveCommentPage(
-    cursor: CommentCursor?,
-    requestedCursor: Int
-): CommentPageState {
-    val nextCursor = cursor?.next ?: 0
-    return CommentPageState(
-        nextCursor = nextCursor,
-        hasMore = cursor != null && !cursor.isEnd && nextCursor > requestedCursor
-    )
-}
-
-internal fun isCurrentCommentRequest(
-    requestGeneration: Long,
-    currentGeneration: Long
-): Boolean = requestGeneration == currentGeneration
-
-internal data class FavDealParams(
-    val addMediaIds: String,
-    val delMediaIds: String
-)
-
-internal fun parseDedeUserId(cookies: String): Long? = cookies
-    .split(";")
-    .firstOrNull { it.trim().startsWith("DedeUserID=") }
-    ?.substringAfter("DedeUserID=")
-    ?.trim()
-    ?.toLongOrNull()
-
-internal fun pickDefaultFolderId(folders: List<FavFolder>): Long? {
-    if (folders.isEmpty()) return null
-    val default = folders.firstOrNull { (it.attr and 0b10) == 0 }
-    return (default ?: folders.first()).id
-}
-
-internal fun favDealParams(favor: Boolean, folderIds: List<Long>): FavDealParams? {
-    if (folderIds.isEmpty()) return null
-    val ids = folderIds.joinToString(",")
-    return if (favor) {
-        FavDealParams(addMediaIds = ids, delMediaIds = "")
-    } else {
-        FavDealParams(addMediaIds = "", delMediaIds = ids)
-    }
-}
-
-internal fun favouredFolderIds(folders: List<FavFolder>): List<Long> =
-    folders.filter { it.favState != 0 }.map { it.id }
 
 data class ReplyThread(
     val items: List<CommentItem> = emptyList(),

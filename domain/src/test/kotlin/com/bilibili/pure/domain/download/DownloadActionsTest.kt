@@ -1,9 +1,6 @@
-package com.bilibili.pure.ui.detail
+package com.bilibili.pure.domain.download
 
 import com.bilibili.pure.domain.model.*
-import com.bilibili.pure.domain.download.BatchPageInfo
-import com.bilibili.pure.domain.download.DownloadActions
-import com.bilibili.pure.domain.download.DownloadQueue
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test

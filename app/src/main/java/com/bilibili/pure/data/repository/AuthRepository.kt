@@ -102,9 +102,7 @@ class AuthRepository(
             val json = Gson().fromJson(response.body?.string().orEmpty(), com.google.gson.JsonObject::class.java)
             val code = json.get("code")?.asInt ?: -1
             check(code == 0) { json.get("message")?.asString ?: "登录失败($code)" }
-            val cookies = response.headers("Set-Cookie").map { it.substringBefore(';') }
-                .filter { '=' in it }
-                .associate { it.substringBefore('=').trim() to it.substringAfter('=').trim() }
+            val cookies = parseLoginCookies(response.headers("Set-Cookie"))
             check(listOf("SESSDATA", "bili_jct", "DedeUserID").all { !cookies[it].isNullOrBlank() }) {
                 json.get("data")?.takeIf { it.isJsonObject }?.asJsonObject?.get("message")
                     ?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }
@@ -114,3 +112,8 @@ class AuthRepository(
         }
     }
 }
+
+internal fun parseLoginCookies(headers: List<String>): Map<String, String> =
+    headers.map { it.substringBefore(';') }
+        .filter { '=' in it }
+        .associate { it.substringBefore('=').trim() to it.substringAfter('=').trim() }

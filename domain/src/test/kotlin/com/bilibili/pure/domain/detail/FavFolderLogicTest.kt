@@ -1,4 +1,4 @@
-package com.bilibili.pure.ui.detail
+package com.bilibili.pure.domain.detail
 
 import com.bilibili.pure.domain.model.FavFolder
 import org.junit.Assert.assertEquals
@@ -6,37 +6,6 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class FavFolderLogicTest {
-
-    // --- parseDedeUserId ---
-
-    @Test
-    fun parsesDedeUserIdFromCookieString() {
-        val cookies = "SESSDATA=abc; bili_jct=def; DedeUserID=1234567890"
-
-        assertEquals(1234567890L, parseDedeUserId(cookies))
-    }
-
-    @Test
-    fun parsesDedeUserIdWithoutSpaces() {
-        val cookies = "DedeUserID=987654321;SESSDATA=abc;bili_jct=def"
-
-        assertEquals(987654321L, parseDedeUserId(cookies))
-    }
-
-    @Test
-    fun returnsNullWhenDedeUserIdMissing() {
-        assertNull(parseDedeUserId("SESSDATA=abc; bili_jct=def"))
-    }
-
-    @Test
-    fun returnsNullWhenDedeUserIdIsNotNumeric() {
-        assertNull(parseDedeUserId("DedeUserID=abc; SESSDATA=x"))
-    }
-
-    @Test
-    fun returnsNullForEmptyCookies() {
-        assertNull(parseDedeUserId(""))
-    }
 
     // --- pickDefaultFolderId ---
 

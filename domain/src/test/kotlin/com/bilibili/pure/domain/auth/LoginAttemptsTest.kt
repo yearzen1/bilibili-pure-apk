@@ -1,6 +1,5 @@
-package com.bilibili.pure.ui.login
+package com.bilibili.pure.domain.auth
 
-import com.bilibili.pure.domain.auth.LoginAttempts
 import com.bilibili.pure.domain.port.SessionPort
 import org.junit.Assert.*
 import org.junit.Test

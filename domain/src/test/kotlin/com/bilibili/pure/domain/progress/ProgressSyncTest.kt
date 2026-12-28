@@ -1,4 +1,4 @@
-package com.bilibili.pure.data.local
+package com.bilibili.pure.domain.progress
 
 import com.bilibili.pure.domain.requestResult
 import kotlinx.coroutines.*
@@ -6,19 +6,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProgressSyncTest {
-    private val first = LoginSession.create("one", "csrf", "1")!!
+    private data class Owner(val uid: String)
+    private val first = Owner("1")
 
     @Test fun lateFailureAfterReloginIsIgnored() = runBlocking {
         var current = first
         val sync = ProgressSync({ current }, { emptyList() }, { _, _, _ -> fail() }, { _, _ -> fail() }) { _, _, _, _ ->
-            current = LoginSession.create("two", "csrf", "1")!!
+            current = Owner("1")
             false
         }
         sync.report(1, 2, 3)
     }
 
     @Test fun logoutStopsFlushBeforeNextEntry() = runBlocking {
-        var current: LoginSession? = first
+        var current: Owner? = first
         val entries = listOf(PendingReportEntry(1, 2, 10, 1), PendingReportEntry(2, 3, 20, 2))
         val sync = ProgressSync({ current }, { entries }, { _, _, _ -> fail() }, { _, _ -> fail() }) { _, _, _, seconds ->
             assertEquals(20L, seconds)
