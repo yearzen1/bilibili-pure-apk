@@ -4,6 +4,7 @@ import android.os.Build
 import android.util.Log
 import com.bilibili.pure.BilibiliApp
 import com.bilibili.pure.BuildConfig
+import com.bilibili.pure.data.local.LoginSession
 import com.bilibili.pure.data.model.*
 import okhttp3.ConnectionSpec
 import okhttp3.HttpUrl
@@ -71,6 +72,7 @@ interface BilibiliApi {
     @FormUrlEncoded
     @POST("x/v2/history/report")
     suspend fun reportProgress(
+        @retrofit2.http.Tag session: LoginSession,
         @Field("aid") aid: Long,
         @Field("cid") cid: Long,
         @Field("progress") progress: Long,
@@ -285,8 +287,8 @@ interface BilibiliApi {
     companion object {
         private const val BASE_URL = "https://api.bilibili.com/"
         lateinit var buvid3: String
-        var loginCookies: String = ""
-        var biliJct: String = ""
+        val loginCookies: String get() = BilibiliApp.instance.sessions.current?.cookies.orEmpty()
+        val biliJct: String get() = BilibiliApp.instance.sessions.current?.csrf.orEmpty()
 
         private var wbiImgKey: String? = null
         private var wbiSubKey: String? = null
@@ -300,21 +302,7 @@ interface BilibiliApi {
             22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52
         )
 
-        fun setLoginCookies(sessdata: String, biliJct: String, dedeUserId: String) {
-            loginCookies = "SESSDATA=$sessdata; bili_jct=$biliJct; DedeUserID=$dedeUserId"
-            this.biliJct = biliJct
-        }
-
-        fun parseSelfMid(): Long? {
-            val patterns = listOf("DedeUserID=", "DedeUserID=")
-            for (pattern in patterns) {
-                try {
-                    loginCookies.split(";").firstOrNull { it.trim().startsWith(pattern) }
-                        ?.substringAfter(pattern)?.trim()?.toLongOrNull()?.let { return it }
-                } catch (_: Exception) {}
-            }
-            return null
-        }
+        fun parseSelfMid(): Long? = BilibiliApp.instance.sessions.current?.uid?.toLongOrNull()
 
         private var buvidActivated = false
 
@@ -371,7 +359,7 @@ interface BilibiliApi {
                         val subKey = subUrl.substringAfterLast("/").removeSuffix(".png")
                         Pair(imgKey, subKey)
                     } else {
-                        if (BuildConfig.DEBUG) Log.w(BilibiliApp.TAG, "WBI keys not found in nav response: $body")
+                        if (BuildConfig.DEBUG) Log.w(BilibiliApp.TAG, "WBI keys not found in nav response")
                         null
                     }
                 } else {
@@ -480,6 +468,10 @@ interface BilibiliApi {
                 .readTimeout(15, TimeUnit.SECONDS)
                 .addInterceptor { chain ->
                     val orig = chain.request()
+                    val owner = orig.tag(LoginSession::class.java)
+                    val current = BilibiliApp.instance.sessions.current
+                    if (owner != null && owner !== current) throw java.io.IOException("Session changed")
+                    val loginCookies = current?.cookies.orEmpty()
                     val url = orig.url.toString()
                     val isCdn = orig.url.host !in setOf("api.bilibili.com", "passport.bilibili.com")
                     val isSpaceApi = !isCdn && ((url.contains("/x/space/") && !url.contains("acc/info")) || url.contains("/web-space/"))

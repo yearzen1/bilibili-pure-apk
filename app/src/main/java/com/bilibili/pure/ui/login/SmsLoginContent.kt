@@ -1,6 +1,5 @@
 ﻿package com.bilibili.pure.ui.login
 
-import android.util.Log
 import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
@@ -11,21 +10,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.bilibili.pure.data.api.BilibiliApi
-import com.bilibili.pure.data.repository.BilibiliRepository
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @Composable
 fun SmsLoginContent(
-    onLoginSuccess: () -> Unit,
+    viewModel: LoginViewModel,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val repository = remember { BilibiliRepository() }
 
     var phone by remember { mutableStateOf("") }
     var smsCode by remember { mutableStateOf("") }
@@ -35,10 +29,7 @@ fun SmsLoginContent(
     var captchaGt by remember { mutableStateOf("") }
     var captchaChallenge by remember { mutableStateOf("") }
     var showCaptcha by remember { mutableStateOf(false) }
-    var captchaValidate by remember { mutableStateOf("") }
-    var captchaSeccode by remember { mutableStateOf("") }
     var captchaKey by remember { mutableStateOf("") }
-    var smsSent by remember { mutableStateOf(false) }
 
     LaunchedEffect(countdown) {
         if (countdown > 0) {
@@ -52,29 +43,15 @@ fun SmsLoginContent(
             gt = captchaGt,
             challenge = captchaChallenge,
             onResult = { result ->
-                Log.d("BiliPure", "Geetest completed: validate=${result.validate.take(30)} seccode=${result.seccode.take(30)} token=${captchaToken.take(20)} challenge=${captchaChallenge.take(20)}")
-                captchaValidate = result.validate
-                captchaSeccode = result.seccode
                 showCaptcha = false
                 scope.launch {
                     isLoading = true
                     try {
-                        Log.d("BiliPure", "Sending SMS: tel=$phone token=${captchaToken.take(20)} challenge=${captchaChallenge.take(20)}")
-                        val sendResult = repository.sendSmsCode(
-                            tel = phone,
-                            token = captchaToken,
-                            challenge = result.challenge,
-                            validate = result.validate,
-                            seccode = result.seccode
-                        )
-                        sendResult.onSuccess {
-                            Log.d("BiliPure", "SMS sent OK: captchaKey=${it.captchaKey}")
-                            smsSent = true
+                        viewModel.sendSmsCode(phone, captchaToken, result).onSuccess {
                             countdown = 60
                             captchaKey = it.captchaKey
                             Toast.makeText(context, "验证码已发送", Toast.LENGTH_SHORT).show()
                         }.onFailure {
-                            Log.e("BiliPure", "SMS send failed: ${it.message}", it)
                             Toast.makeText(context, "发送失败: ${it.message}", Toast.LENGTH_SHORT).show()
                         }
                     } finally {
@@ -134,7 +111,7 @@ fun SmsLoginContent(
                     scope.launch {
                         isLoading = true
                         try {
-                            val captchaResult = repository.getCaptcha()
+                            val captchaResult = viewModel.getCaptcha()
                             captchaResult.onSuccess {
                                 captchaToken = it.token
                                 captchaGt = it.geetest?.gt ?: ""
@@ -169,26 +146,9 @@ fun SmsLoginContent(
                 scope.launch {
                     isLoading = true
                     try {
-                        val result = repository.smsLoginRaw(tel = phone, code = smsCode.toInt(), captchaKey = captchaKey)
-                        result.onSuccess { cookies ->
-                            val sessdata = cookies["SESSDATA"]
-                            val biliJct = cookies["bili_jct"]
-                            val dedeUserId = cookies["DedeUserID"]
-                            if (!sessdata.isNullOrEmpty() && !biliJct.isNullOrEmpty() && !dedeUserId.isNullOrEmpty()) {
-                                BilibiliApi.setLoginCookies(sessdata, biliJct, dedeUserId)
-                                context.getSharedPreferences("bili_prefs", 0).edit()
-                                    .putString("sessdata", sessdata)
-                                    .putString("bili_jct", biliJct)
-                                    .putString("dede_userid", dedeUserId)
-                                    .apply()
-                                Toast.makeText(context, "登录成功", Toast.LENGTH_SHORT).show()
-                                onLoginSuccess()
-                            } else {
-                                Toast.makeText(context, "登录失败: 未获取到凭证", Toast.LENGTH_SHORT).show()
-                            }
-                        }.onFailure {
-                            Toast.makeText(context, "登录失败: ${it.message}", Toast.LENGTH_SHORT).show()
-                        }
+                        viewModel.loginWithSms(phone, smsCode, captchaKey)
+                            .onSuccess { Toast.makeText(context, "登录成功", Toast.LENGTH_SHORT).show() }
+                            .onFailure { Toast.makeText(context, "登录失败: ${it.message}", Toast.LENGTH_SHORT).show() }
                     } finally {
                         isLoading = false
                     }

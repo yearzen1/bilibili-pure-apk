@@ -1,117 +1,156 @@
 package com.bilibili.pure.ui.login
 
-import android.app.Application
 import android.net.Uri
-import android.util.Log
-import androidx.lifecycle.AndroidViewModel
+import android.util.Base64
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.bilibili.pure.BuildConfig
-import com.bilibili.pure.data.api.BilibiliApi
-import com.bilibili.pure.data.repository.BilibiliRepository
+import com.bilibili.pure.BilibiliApp
+import com.bilibili.pure.data.repository.AuthRepository
+import com.bilibili.pure.data.repository.requestResult
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.security.GeneralSecurityException
+import java.security.KeyFactory
+import java.security.spec.X509EncodedKeySpec
+import javax.crypto.Cipher
+
+enum class LoginMethod { QR, SMS, PASSWORD }
 
 sealed class LoginUiState {
     data object Idle : LoginUiState()
     data object Loading : LoginUiState()
-    data class QRReady(val url: String, val key: String) : LoginUiState()
-    data object Scanned : LoginUiState()
+    data class QRReady(val url: String) : LoginUiState()
+    data class Scanned(val url: String) : LoginUiState()
     data object Expired : LoginUiState()
     data object Success : LoginUiState()
     data class Error(val message: String) : LoginUiState()
 }
 
-class LoginViewModel(application: Application) : AndroidViewModel(application) {
-
-    private val repository = BilibiliRepository()
-
+class LoginViewModel : ViewModel() {
+    private val repository = AuthRepository()
     private val _state = MutableStateFlow<LoginUiState>(LoginUiState.Loading)
     val state: StateFlow<LoginUiState> = _state.asStateFlow()
-
-    private val _loginSuccess = MutableStateFlow(false)
-    val loginSuccess: StateFlow<Boolean> = _loginSuccess.asStateFlow()
+    private val _method = MutableStateFlow(LoginMethod.QR)
+    val method = _method.asStateFlow()
+    private var qrJob: Job? = null
+    private var generation = 0L
 
     init {
-        generateQR()
+        retry()
     }
 
-    private fun generateQR() {
-        viewModelScope.launch {
-            _state.value = LoginUiState.Loading
-            repository.generateQRCode()
-                .onSuccess { data ->
-                    _state.value = LoginUiState.QRReady(data.url, data.qrcodeKey)
-                    startPolling(data.qrcodeKey)
-                }
-                .onFailure { e ->
-                    _state.value = LoginUiState.Error(e.message ?: "生成二维码失败")
-                }
-        }
+    fun cancelAttempt() {
+        generation++
+        qrJob?.cancel()
     }
 
-    private fun startPolling(key: String) {
-        viewModelScope.launch {
-            while (true) {
-                delay(1500)
-                repository.pollQRCode(key)
-                    .onSuccess { (statusCode, pollData) ->
-                        when (statusCode) {
-                            0 -> {
-                                val url = pollData?.url
-                                if (url != null && extractAndSaveCookies(url)) {
-                                    if (BuildConfig.DEBUG) Log.d("LoginVM", "Login success, cookies saved")
-                                    _state.value = LoginUiState.Success
-                                    _loginSuccess.value = true
-                                } else {
-                                    _state.value = LoginUiState.Error("登录成功但无法获取凭证")
-                                }
-                                return@launch
-                            }
-                            86038 -> {
-                                _state.value = LoginUiState.Expired
-                                return@launch
-                            }
-                            86090 -> {
-                                _state.value = LoginUiState.Scanned
-                            }
-                        }
-                    }
-                    .onFailure { e ->
-                        if (BuildConfig.DEBUG) Log.e("LoginVM", "Poll failed", e)
-                    }
-            }
-        }
-    }
-
-    private fun extractAndSaveCookies(url: String): Boolean {
-        return try {
-            val queryUri = Uri.parse(url)
-            val sessdata = queryUri.getQueryParameter("SESSDATA")
-            val biliJct = queryUri.getQueryParameter("bili_jct")
-            val dedeUserId = queryUri.getQueryParameter("DedeUserID")
-
-            if (!sessdata.isNullOrEmpty() && !biliJct.isNullOrEmpty() && !dedeUserId.isNullOrEmpty()) {
-                BilibiliApi.setLoginCookies(sessdata, biliJct, dedeUserId)
-                val prefs = getApplication<Application>().getSharedPreferences("bili_prefs", 0)
-                prefs.edit()
-                    .putString("sessdata", sessdata)
-                    .putString("bili_jct", biliJct)
-                    .putString("dede_userid", dedeUserId)
-                    .apply()
-                true
-            } else {
-                false
-            }
-        } catch (e: Exception) {
-            if (BuildConfig.DEBUG) Log.e("LoginVM", "Failed to extract cookies", e)
-            false
-        }
+    fun selectMethod(method: LoginMethod) {
+        if (_method.value == method || _state.value == LoginUiState.Success) return
+        cancelAttempt()
+        _method.value = method
+        _state.value = LoginUiState.Idle
+        if (method == LoginMethod.QR) retry()
     }
 
     fun retry() {
-        generateQR()
+        if (_method.value != LoginMethod.QR || _state.value == LoginUiState.Success) return
+        qrJob?.cancel()
+        val attempt = ++generation
+        qrJob = viewModelScope.launch {
+            _state.value = LoginUiState.Loading
+            val response = repository.generateQRCode()
+            ensureActive()
+            val data = response.getOrElse {
+                _state.value = LoginUiState.Error(it.message ?: "生成二维码失败")
+                return@launch
+            }
+            _state.value = LoginUiState.QRReady(data.url)
+            // 生成和轮询属于同一任务，切换登录方式时一起取消。
+            while (true) {
+                delay(1500)
+                val (code, pollData) = repository.pollQRCode(data.qrcodeKey).getOrNull() ?: continue
+                ensureActive()
+                when (code) {
+                    0 -> {
+                        requestResult {
+                            val uri = Uri.parse(requireNotNull(pollData?.url))
+                            commit(attempt, mapOf(
+                                "SESSDATA" to uri.getQueryParameter("SESSDATA"),
+                                "bili_jct" to uri.getQueryParameter("bili_jct"),
+                                "DedeUserID" to uri.getQueryParameter("DedeUserID")
+                            ))
+                        }.onFailure { _state.value = LoginUiState.Error("登录成功但无法获取凭证") }
+                        return@launch
+                    }
+                    86038 -> {
+                        _state.value = LoginUiState.Expired
+                        return@launch
+                    }
+                    86090 -> _state.value = LoginUiState.Scanned(data.url)
+                }
+            }
+        }
     }
+
+    suspend fun getCaptcha() = repository.getCaptcha()
+
+    suspend fun sendSmsCode(phone: String, token: String, captcha: GeetestResult) =
+        repository.sendSmsCode(phone, token, captcha.challenge, captcha.validate, captcha.seccode)
+
+    suspend fun loginWithSms(phone: String, code: String, captchaKey: String) = requestResult {
+        if (_method.value != LoginMethod.SMS) throw CancellationException("短信登录已取消")
+        val attempt = generation
+        commit(attempt, repository.smsLoginRaw(phone, code, captchaKey).getOrThrow())
+    }
+
+    suspend fun loginWithPassword(
+        username: String, password: String, token: String, captcha: GeetestResult
+    ) = requestResult {
+        if (_method.value != LoginMethod.PASSWORD) throw CancellationException("密码登录已取消")
+        val attempt = generation
+        val key = repository.getWebKey().getOrThrow()
+        val encrypted = withContext(Dispatchers.Default) {
+            try {
+                encryptPassword(key.hash, key.key, password)
+            } catch (e: GeneralSecurityException) {
+                throw IllegalStateException("密码加密失败", e)
+            } catch (e: IllegalArgumentException) {
+                throw IllegalStateException("登录密钥无效", e)
+            }
+        }
+        val cookies = repository.passwordLoginRaw(
+            username, encrypted, token, captcha.challenge, captcha.validate, captcha.seccode
+        ).getOrThrow()
+        commit(attempt, cookies)
+    }
+
+    private suspend fun commit(attempt: Long, cookies: Map<String, String?>) {
+        currentCoroutineContext().ensureActive()
+        if (attempt != generation || _state.value == LoginUiState.Success) {
+            throw CancellationException("登录方式已切换或登录已完成")
+        }
+        check(BilibiliApp.instance.sessions.login(cookies)) { "未获取到登录凭证" }
+        _state.value = LoginUiState.Success
+    }
+}
+
+private fun encryptPassword(salt: String, publicKeyPem: String, password: String): String {
+    val pem = publicKeyPem
+        .replace("-----BEGIN PUBLIC KEY-----", "")
+        .replace("-----END PUBLIC KEY-----", "")
+    val keySpec = X509EncodedKeySpec(Base64.decode(pem, Base64.DEFAULT))
+    val publicKey = KeyFactory.getInstance("RSA").generatePublic(keySpec)
+    val cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding")
+    cipher.init(Cipher.ENCRYPT_MODE, publicKey)
+    val encrypted = cipher.doFinal((salt + password).toByteArray())
+    return Base64.encodeToString(encrypted, Base64.NO_WRAP)
 }
