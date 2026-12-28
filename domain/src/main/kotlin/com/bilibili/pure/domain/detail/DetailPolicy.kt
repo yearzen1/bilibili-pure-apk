@@ -11,8 +11,17 @@ fun appendUniqueComments(
 
 data class CommentPageState(
     val nextCursor: Int,
-    val hasMore: Boolean
-)
+    val hasMore: Boolean,
+    val loading: Boolean = false,
+    val retryRequired: Boolean = false
+) {
+    fun begin(manual: Boolean): CommentPageState? {
+        if (loading || !hasMore || (retryRequired && !manual)) return null
+        return copy(loading = true, retryRequired = false)
+    }
+
+    fun failed(): CommentPageState = copy(loading = false, retryRequired = true)
+}
 
 fun resolveCommentPage(
     cursor: CommentCursor?,

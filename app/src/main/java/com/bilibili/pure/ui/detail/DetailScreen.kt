@@ -206,10 +206,10 @@ fun DetailScreen(
             replyThreads = uiState.replyThreads,
             expandedReplies = uiState.expandedReplies,
             onToggleReplies = { rpid -> uiState.videoInfo?.let { viewModel.toggleReplies(it.aid, rpid) } },
-            loadingMore = uiState.loadingMore,
-            commentPageFailed = uiState.commentPageFailed,
-            hasMoreComments = uiState.hasMoreComments,
-            onLoadMoreComments = { uiState.videoInfo?.let { viewModel.loadMoreComments(it.aid) } },
+            loadingMore = uiState.commentPage.loading,
+            commentPageFailed = uiState.commentPage.retryRequired,
+            hasMoreComments = uiState.commentPage.hasMore,
+            onLoadMoreComments = { manual -> uiState.videoInfo?.let { viewModel.loadMoreComments(it.aid, manual) } },
             pinnedComments = uiState.pinnedComments,
             commentSortMode = uiState.commentSortMode,
             loadingComments = uiState.loadingComments,
@@ -655,7 +655,7 @@ private fun DetailContent(
     loadingMore: Boolean = false,
     commentPageFailed: Boolean = false,
     hasMoreComments: Boolean = true,
-    onLoadMoreComments: () -> Unit = {},
+    onLoadMoreComments: (manual: Boolean) -> Unit = {},
     pinnedComments: List<com.bilibili.pure.domain.model.CommentItem> = emptyList(),
     commentSortMode: Int = 3,
     loadingComments: Boolean = false,
@@ -699,9 +699,7 @@ private fun DetailContent(
     LaunchedEffect(commentPageFailed, nearBottom, hasMoreComments, loadingMore, comments) {
         if (!commentPageFailed && nearBottom && hasMoreComments && !loadingMore && comments != null) {
             delay(500)
-            if (hasMoreComments && !loadingMore) {
-                onLoadMoreComments()
-            }
+            onLoadMoreComments(false)
         }
     }
 
@@ -1136,8 +1134,8 @@ private fun DetailContent(
                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         when {
                             loadingMore -> CircularProgressIndicator(Modifier.size(24.dp))
-                            hasMoreComments -> TextButton(onClick = onLoadMoreComments) {
-                                Text("加载更多评论", style = MaterialTheme.typography.bodySmall)
+                            hasMoreComments -> TextButton(onClick = { onLoadMoreComments(true) }) {
+                                Text(if (commentPageFailed) "加载失败，点击重试" else "加载更多评论", style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }

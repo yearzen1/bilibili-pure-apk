@@ -42,10 +42,7 @@ data class DetailUiState(
     val error: String? = null,
     val replyThreads: Map<Long, ReplyThread> = emptyMap(),
     val expandedReplies: Set<Long> = emptySet(),
-    val nextCursor: Int = 0,
-    val commentPageFailed: Boolean = false,
-    val hasMoreComments: Boolean = true,
-    val loadingMore: Boolean = false,
+    val commentPage: CommentPageState = CommentPageState(0, false),
     val isFavorited: Boolean = false,
     val favoriteCount: Long = 0,
     val isTogglingFavorite: Boolean = false,
@@ -391,8 +388,7 @@ class DetailViewModel(
                 _uiState.value = _uiState.value.copy(
                     comments = replies,
                     pinnedComments = pinned,
-                    nextCursor = pageState.nextCursor,
-                    hasMoreComments = pageState.hasMore,
+                    commentPage = pageState,
                     loadingComments = false
                 )
             }
@@ -411,10 +407,7 @@ class DetailViewModel(
             commentSortMode = mode,
             comments = null,
             pinnedComments = emptyList(),
-            nextCursor = 0,
-            commentPageFailed = false,
-            hasMoreComments = true,
-            loadingMore = false,
+            commentPage = CommentPageState(0, false),
             loadingComments = true,
             expandedReplies = emptySet(),
             replyThreads = emptyMap(),
@@ -491,13 +484,14 @@ class DetailViewModel(
         )
     }
 
-    fun loadMoreComments(aid: Long) {
+    fun loadMoreComments(aid: Long, manual: Boolean) {
         val state = _uiState.value
-        if (state.loadingMore || !state.hasMoreComments) return
-        val requestedCursor = state.nextCursor
+        if (state.videoInfo?.aid != aid || state.comments == null) return
+        val page = state.commentPage.begin(manual) ?: return
+        val requestedCursor = page.nextCursor
         val requestGeneration = commentsRequestGeneration
+        _uiState.value = state.copy(commentPage = page)
         viewModelScope.launch {
-            _uiState.value = state.copy(loadingMore = true, commentPageFailed = false)
             comments.getComments(aid, page = requestedCursor, mode = state.commentSortMode)
                 .onSuccess { commentList ->
                     if (!isCurrentCommentRequest(requestGeneration, commentsRequestGeneration)) return@onSuccess
@@ -512,15 +506,13 @@ class DetailViewModel(
                     Log.d(BilibiliApp.TAG, "more comments loaded: ${newReplies.size} comments, cursor=${cursor}")
                     _uiState.value = _uiState.value.copy(
                         comments = appendUniqueComments(_uiState.value.comments ?: emptyList(), newReplies),
-                        nextCursor = pageState.nextCursor,
-                        hasMoreComments = pageState.hasMore,
-                        loadingMore = false
+                        commentPage = pageState
                     )
                 }
                 .onFailure {
                     if (!isCurrentCommentRequest(requestGeneration, commentsRequestGeneration)) return@onFailure
                     Log.e(BilibiliApp.TAG, "load more comments failed", it)
-                    _uiState.value = _uiState.value.copy(loadingMore = false, commentPageFailed = true)
+                    _uiState.value = _uiState.value.copy(commentPage = page.failed())
                 }
         }
     }

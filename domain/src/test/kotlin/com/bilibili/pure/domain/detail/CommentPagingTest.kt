@@ -84,6 +84,30 @@ class CommentPagingTest {
         assertTrue(isCurrentCommentRequest(requestGeneration = 2, currentGeneration = 2))
     }
 
+    @Test fun failureStopsAutomaticPagingUntilTheUserRetriesTheSameCursor() {
+        val visible = listOf(comment(10))
+        var page = resolveCommentPage(CommentCursor(next = 2, isEnd = false), 0)
+        val requests = mutableListOf<Int>()
+        fun request(manual: Boolean) {
+            val loading = page.begin(manual) ?: return
+            requests += loading.nextCursor
+            page = loading
+        }
+        request(false)
+        request(true) // still in flight
+        page = page.failed()
+        repeat(30) { request(false) }
+        assertEquals(listOf(2), requests)
+        assertEquals(2, page.nextCursor)
+        assertTrue(page.hasMore)
+        request(true)
+        page = resolveCommentPage(CommentCursor(next = 3, isEnd = false), page.nextCursor)
+        val afterRetry = appendUniqueComments(visible, listOf(comment(10), comment(11)))
+        assertEquals(listOf(10L, 11L), afterRetry.map { it.rpid })
+        request(false)
+        assertEquals(listOf(2, 2, 3), requests)
+    }
+
     private fun comment(rpid: Long): CommentItem = CommentItem(
         rpid = rpid,
         content = CommentContent(message = "rpid=$rpid"),
