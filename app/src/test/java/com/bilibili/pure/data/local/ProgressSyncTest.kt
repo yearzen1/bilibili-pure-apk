@@ -1,6 +1,6 @@
 package com.bilibili.pure.data.local
 
-import com.bilibili.pure.data.repository.requestResult
+import com.bilibili.pure.domain.requestResult
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test

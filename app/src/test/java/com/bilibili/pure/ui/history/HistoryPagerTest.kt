@@ -1,8 +1,11 @@
 package com.bilibili.pure.ui.history
 
-import com.bilibili.pure.data.model.HistoryItem
-import com.bilibili.pure.data.model.VideoOwner
-import com.bilibili.pure.data.model.VideoStat
+import com.bilibili.pure.domain.model.HistoryItem
+import com.bilibili.pure.domain.lists.asPlayableHistory
+import com.bilibili.pure.domain.model.HistorySearchItem
+import com.bilibili.pure.domain.model.SearchHistoryInfo
+import com.bilibili.pure.domain.model.VideoOwner
+import com.bilibili.pure.domain.model.VideoStat
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
@@ -17,6 +20,21 @@ class HistoryPagerTest {
         bvid = id, aid = 1L, title = id, owner = VideoOwner(1, "", ""),
         stat = VideoStat(), duration = 0, progress = 0, viewAt = 0
     )
+
+    @Test
+    fun historySearchDiscardsNonVideoHitsAndKeepsEpisodeIdentity() {
+        val rows = listOf(
+            HistorySearchItem(title = "无视频"),
+            HistorySearchItem(history = SearchHistoryInfo(bvid = "  ")),
+            HistorySearchItem(
+                title = "播放记录", history = SearchHistoryInfo(oid = 42L, bvid = "BV", cid = 33L, page = 2)
+            )
+        )
+        val video = rows.asPlayableHistory().single()
+        assertEquals(42L, video.aid)
+        assertEquals(33L, video.cid)
+        assertEquals(2, video.page?.page)
+    }
 
     @Test
     fun searchPagesDoNotAdvanceNormalHistory() = runBlocking {

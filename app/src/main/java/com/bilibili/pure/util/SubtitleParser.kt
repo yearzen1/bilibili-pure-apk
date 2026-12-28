@@ -1,6 +1,6 @@
 package com.bilibili.pure.util
 
-import com.bilibili.pure.data.model.SubtitleCue
+import com.bilibili.pure.domain.model.SubtitleCue
 
 object SubtitleParser {
 

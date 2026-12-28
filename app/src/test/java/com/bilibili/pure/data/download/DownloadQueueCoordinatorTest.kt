@@ -1,6 +1,6 @@
 package com.bilibili.pure.data.download
 
-import com.bilibili.pure.data.model.DownloadInfo
+import com.bilibili.pure.domain.model.DownloadInfo
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope

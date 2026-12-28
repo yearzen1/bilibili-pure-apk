@@ -1,12 +1,23 @@
 package com.bilibili.pure.data.download
 
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.os.IBinder
+import android.util.Log
+import androidx.core.content.ContextCompat
+import com.bilibili.pure.BilibiliApp
+
+internal fun downloadServiceLauncher(context: Context) = ForegroundServiceLauncher(
+    start = {
+        ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java))
+    },
+    onError = { e -> Log.e(BilibiliApp.TAG, "Failed to start download service", e) }
+)
 
 class DownloadService : Service() {
 
-    private val manager by lazy { DownloadManager.getInstance(this) }
+    private val manager by lazy { (application as BilibiliApp).downloads }
     private val stopWhenIdle: () -> Unit = {
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()

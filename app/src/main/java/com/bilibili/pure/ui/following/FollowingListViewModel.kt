@@ -3,10 +3,9 @@ package com.bilibili.pure.ui.following
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.bilibili.pure.BilibiliApp
-import com.bilibili.pure.data.api.BilibiliApi
-import com.bilibili.pure.data.model.FollowingItem
-import com.bilibili.pure.data.repository.ChannelRepository
+import com.bilibili.pure.domain.model.FollowingItem
+import com.bilibili.pure.domain.port.ChannelPort
+import com.bilibili.pure.domain.port.SessionPort
 import com.bilibili.pure.ui.common.QueryRunner
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,7 +24,8 @@ data class FollowingUiState(
 )
 
 class FollowingListViewModel(
-    private val repository: ChannelRepository = ChannelRepository()
+    private val repository: ChannelPort,
+    private val sessions: SessionPort
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(FollowingUiState())
@@ -49,7 +49,7 @@ class FollowingListViewModel(
     }
 
     private fun requestPage(page: Int, keyword: String?) {
-        val uid = BilibiliApi.parseSelfMid() ?: run {
+        val uid = sessions.uid?.toLongOrNull() ?: run {
             pages.cancel()
             _uiState.value = FollowingUiState(error = "未登录")
             return
@@ -92,7 +92,7 @@ class FollowingListViewModel(
                     )
                 }
                 .onFailure { e ->
-                    Log.e(BilibiliApp.TAG, "unfollow failed", e)
+                    Log.e("BiliPure", "unfollow failed", e)
                 }
         }
     }

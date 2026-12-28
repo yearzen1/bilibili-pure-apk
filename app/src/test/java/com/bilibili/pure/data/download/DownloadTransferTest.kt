@@ -1,6 +1,7 @@
 package com.bilibili.pure.data.download
 
-import com.bilibili.pure.data.model.DownloadInfo
+import com.bilibili.pure.domain.download.formatRemaining
+import com.bilibili.pure.domain.model.DownloadInfo
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -106,6 +107,40 @@ class DownloadTransferTest {
         assertEquals(3L, restored.fileSize)
         assertEquals(DownloadInfo.STATUS_PAUSED, restored.status)
         assertNotEquals(newVideoFile(folder.root), newVideoFile(folder.root))
+    }
+
+    @Test
+    fun legacyMetadataRoundTripsWithoutRenamingVideoOrChangingMissingDuration() {
+        val original = """[{"id":"BV1_2","bvid":"BV1","cid":2,"title":"test","cover":"","quality":80,"qualityDesc":"1080P","filePath":"/legacy.mp4","status":2,"fileSize":42,"totalSize":42}]"""
+        val codec = DownloadMetadataCodec()
+        val item = codec.decode(original).single()
+        assertEquals("/legacy.mp4", item.filePath)
+        assertEquals(0L, item.durationSec)
+        assertEquals("", item.part)
+        assertEquals(1, item.page)
+        assertEquals(DownloadInfo.STATUS_COMPLETED, item.status)
+        assertEquals(item, codec.decode(codec.encode(listOf(item))).single())
+    }
+
+    @Test
+    fun notificationsAndDownloadsUseTheSameTimeUnits() {
+        for ((seconds, expected) in mapOf(
+            0L to "剩余 1 秒以下", 59L to "剩余 59 秒", 60L to "剩余 1 分",
+            61L to "剩余 1 分 1 秒", 3600L to "剩余 1 小时", 3661L to "剩余 1 小时 1 分"
+        )) {
+            assertEquals(expected, formatRemaining(seconds))
+            assertEquals(expected, DownloadNotificationHelper.formatRemaining(seconds))
+        }
+    }
+
+    @Test
+    fun pendingPolicyRejectsQualityChangesAndDuplicateClaims() {
+        var backing = listOf(task("A", "existing.mp4", DownloadInfo.STATUS_FAILED))
+        val store = DownloadListStore({ backing }, { backing = it })
+        val request = backing.single().copy(filePath = "new.mp4")
+        assertEquals(0, store.enqueuePending(listOf(request.copy(quality = 32))).size)
+        assertEquals(1, store.enqueuePending(listOf(request, request)).size)
+        assertEquals("existing.mp4", backing.single().filePath)
     }
 
     @Test

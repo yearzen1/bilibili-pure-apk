@@ -52,9 +52,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.Player
-import com.bilibili.pure.data.local.AppSettings
-import com.bilibili.pure.data.model.QualityOption
-import com.bilibili.pure.data.model.SubtitleTrack
+import com.bilibili.pure.domain.port.SettingsPort
+import com.bilibili.pure.ui.common.LocalSettings
+import com.bilibili.pure.domain.model.QualityOption
+import com.bilibili.pure.domain.model.SubtitleTrack
 import kotlin.math.roundToInt
 
 private val PanelSurfaceColor = Color(0xFF1C1C22)
@@ -438,10 +439,11 @@ private fun AudioPanelContent(
 @Composable
 private fun DanmakuPanelContent(onClose: () -> Unit) {
     val context = LocalContext.current
-    val enabled = AppSettings.danmakuEnabled
-    val opacity = AppSettings.danmakuOpacity
-    val textScale = AppSettings.danmakuTextScale
-    val area = AppSettings.danmakuAreaRatio
+    val settings = LocalSettings.current
+    val enabled = settings.danmakuEnabled
+    val opacity = settings.danmakuOpacity
+    val textScale = settings.danmakuTextScale
+    val area = settings.danmakuAreaRatio
 
     PanelHeader(
         title = "弹幕设置",
@@ -459,7 +461,7 @@ private fun DanmakuPanelContent(onClose: () -> Unit) {
         }
         Switch(
             checked = enabled,
-            onCheckedChange = { AppSettings.danmakuEnabled = it },
+            onCheckedChange = { settings.danmakuEnabled = it },
             colors = SwitchDefaults.colors(
                 checkedThumbColor = PanelAccentDark,
                 checkedTrackColor = PanelAccent,
@@ -492,7 +494,7 @@ private fun DanmakuPanelContent(onClose: () -> Unit) {
                                 selected = kotlin.math.abs(area - value) < 0.01f,
                                 modifier = Modifier.weight(1f),
                                 height = 36.dp,
-                                onClick = { AppSettings.danmakuAreaRatio = value }
+                                onClick = { settings.danmakuAreaRatio = value }
                             )
                         }
                     }
@@ -513,8 +515,8 @@ private fun DanmakuPanelContent(onClose: () -> Unit) {
             }
             Slider(
                 value = textScale,
-                onValueChange = { AppSettings.danmakuTextScale = it },
-                valueRange = AppSettings.MIN_DANMAKU_TEXT_SCALE..AppSettings.MAX_DANMAKU_TEXT_SCALE,
+                onValueChange = { settings.danmakuTextScale = it },
+                valueRange = SettingsPort.MIN_DANMAKU_TEXT_SCALE..SettingsPort.MAX_DANMAKU_TEXT_SCALE,
                 steps = 23,
                 colors = SliderDefaults.colors(
                     thumbColor = PanelAccent,
@@ -548,7 +550,7 @@ private fun DanmakuPanelContent(onClose: () -> Unit) {
             }
             Slider(
                 value = opacity,
-                onValueChange = { AppSettings.danmakuOpacity = it },
+                onValueChange = { settings.danmakuOpacity = it },
                 valueRange = 0.1f..1f,
                 colors = SliderDefaults.colors(
                     thumbColor = PanelAccent,
@@ -597,10 +599,10 @@ private fun DanmakuPanelContent(onClose: () -> Unit) {
     ) {
         TextButton(
             onClick = {
-                AppSettings.danmakuEnabled = true
-                AppSettings.danmakuAreaRatio = PlayerPanelConfig.DEFAULT_DANMAKU_AREA
-                AppSettings.danmakuOpacity = PlayerPanelConfig.DEFAULT_DANMAKU_OPACITY
-                AppSettings.danmakuTextScale = PlayerPanelConfig.DEFAULT_DANMAKU_TEXT_SCALE
+                settings.danmakuEnabled = true
+                settings.danmakuAreaRatio = PlayerPanelConfig.DEFAULT_DANMAKU_AREA
+                settings.danmakuOpacity = PlayerPanelConfig.DEFAULT_DANMAKU_OPACITY
+                settings.danmakuTextScale = PlayerPanelConfig.DEFAULT_DANMAKU_TEXT_SCALE
                 Toast.makeText(context, "已恢复默认弹幕设置", Toast.LENGTH_SHORT).show()
             },
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)

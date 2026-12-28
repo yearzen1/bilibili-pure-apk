@@ -1,6 +1,6 @@
 package com.bilibili.pure.data.danmaku
 
-import com.bilibili.pure.data.model.DanmakuItem
+import com.bilibili.pure.domain.model.DanmakuItem
 
 /**
  * B 站 `x/v2/dm/web/seg.so` 返回的 protobuf 弹幕分段解析器。

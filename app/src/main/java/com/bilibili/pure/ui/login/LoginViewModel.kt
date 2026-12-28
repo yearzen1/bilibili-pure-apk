@@ -4,9 +4,10 @@ import android.net.Uri
 import android.util.Base64
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.bilibili.pure.BilibiliApp
-import com.bilibili.pure.data.repository.AuthRepository
-import com.bilibili.pure.data.repository.requestResult
+import com.bilibili.pure.domain.auth.LoginAttempts
+import com.bilibili.pure.domain.port.AuthPort
+import com.bilibili.pure.domain.port.SessionPort
+import com.bilibili.pure.domain.requestResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,21 +36,23 @@ sealed class LoginUiState {
     data class Error(val message: String) : LoginUiState()
 }
 
-class LoginViewModel : ViewModel() {
-    private val repository = AuthRepository()
+class LoginViewModel(
+    private val repository: AuthPort,
+    sessions: SessionPort
+) : ViewModel() {
+    private val attempts = LoginAttempts(sessions)
     private val _state = MutableStateFlow<LoginUiState>(LoginUiState.Loading)
     val state: StateFlow<LoginUiState> = _state.asStateFlow()
     private val _method = MutableStateFlow(LoginMethod.QR)
     val method = _method.asStateFlow()
     private var qrJob: Job? = null
-    private var generation = 0L
 
     init {
         retry()
     }
 
     fun cancelAttempt() {
-        generation++
+        attempts.invalidate()
         qrJob?.cancel()
     }
 
@@ -63,8 +66,8 @@ class LoginViewModel : ViewModel() {
 
     fun retry() {
         if (_method.value != LoginMethod.QR || _state.value == LoginUiState.Success) return
-        qrJob?.cancel()
-        val attempt = ++generation
+        cancelAttempt()
+        val attempt = attempts.current
         qrJob = viewModelScope.launch {
             _state.value = LoginUiState.Loading
             val response = repository.generateQRCode()
@@ -108,7 +111,7 @@ class LoginViewModel : ViewModel() {
 
     suspend fun loginWithSms(phone: String, code: String, captchaKey: String) = requestResult {
         if (_method.value != LoginMethod.SMS) throw CancellationException("短信登录已取消")
-        val attempt = generation
+        val attempt = attempts.current
         commit(attempt, repository.smsLoginRaw(phone, code, captchaKey).getOrThrow())
     }
 
@@ -116,7 +119,7 @@ class LoginViewModel : ViewModel() {
         username: String, password: String, token: String, captcha: GeetestResult
     ) = requestResult {
         if (_method.value != LoginMethod.PASSWORD) throw CancellationException("密码登录已取消")
-        val attempt = generation
+        val attempt = attempts.current
         val key = repository.getWebKey().getOrThrow()
         val encrypted = withContext(Dispatchers.Default) {
             try {
@@ -135,10 +138,9 @@ class LoginViewModel : ViewModel() {
 
     private suspend fun commit(attempt: Long, cookies: Map<String, String?>) {
         currentCoroutineContext().ensureActive()
-        if (attempt != generation || _state.value == LoginUiState.Success) {
+        if (!attempts.commit(attempt, cookies)) {
             throw CancellationException("登录方式已切换或登录已完成")
         }
-        check(BilibiliApp.instance.sessions.login(cookies)) { "未获取到登录凭证" }
         _state.value = LoginUiState.Success
     }
 }

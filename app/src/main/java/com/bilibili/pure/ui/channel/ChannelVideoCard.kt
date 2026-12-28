@@ -6,7 +6,7 @@ import androidx.compose.material3.Card
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.bilibili.pure.data.model.UserVideoItem
+import com.bilibili.pure.domain.model.UserVideoItem
 import com.bilibili.pure.ui.common.VideoCard
 import com.bilibili.pure.ui.common.VideoCardSpec
 

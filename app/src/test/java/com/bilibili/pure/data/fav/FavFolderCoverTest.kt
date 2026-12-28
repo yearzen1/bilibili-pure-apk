@@ -1,6 +1,7 @@
 package com.bilibili.pure.data.fav
 
-import com.bilibili.pure.data.model.FavFolder
+import com.bilibili.pure.domain.model.FavFolder
+import com.bilibili.pure.domain.lists.extractFolderCovers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

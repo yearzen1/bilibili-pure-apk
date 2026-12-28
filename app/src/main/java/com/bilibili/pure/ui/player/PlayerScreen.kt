@@ -47,29 +47,19 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.media3.common.C
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.common.Tracks
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.MediaSource
-import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.TimeBar
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.bilibili.pure.BilibiliApp
 import com.bilibili.pure.BuildConfig
-import com.bilibili.pure.R
-import com.bilibili.pure.data.api.BilibiliApi
-import com.bilibili.pure.data.local.AppSettings
-import com.bilibili.pure.data.local.WifiMonitor
-import com.bilibili.pure.data.model.DanmakuItem
-import com.bilibili.pure.data.model.QualityOption
+import com.bilibili.pure.domain.player.needsPlaybackConfirmation
+import com.bilibili.pure.ui.common.LocalSettings
+import com.bilibili.pure.ui.common.LocalViewModels
+import com.bilibili.pure.ui.common.LocalWifi
+import com.bilibili.pure.domain.model.DanmakuItem
+import com.bilibili.pure.domain.model.QualityOption
 import com.bilibili.pure.ui.player.danmaku.DanmakuLayout
 import kotlinx.coroutines.delay
 
@@ -78,7 +68,8 @@ import kotlinx.coroutines.delay
 fun PlayerScreen(
     bvid: String,
     onBack: () -> Unit,
-    vm: PlayerViewModel = viewModel(),
+    mediaClient: okhttp3.Call.Factory,
+    vm: PlayerViewModel = viewModel(factory = LocalViewModels.current),
     startCid: Long? = null,
     source: PlaybackSource = PlaybackSource.ONLINE
 ) {
@@ -86,131 +77,35 @@ fun PlayerScreen(
     val danmakuSegments by vm.danmakuSegments.collectAsState()
     val context = LocalContext.current
     var isFullscreen by remember { mutableStateOf(true) }
-    var playing by remember { mutableStateOf(false) }
-    var hasAudioTracks by remember { mutableStateOf(false) }
-    var isPlayWhenReady by remember { mutableStateOf(true) }
-    var playbackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
-    var boundEpisode by remember { mutableStateOf<BoundEpisode?>(null) }
-    var isWifi by remember { mutableStateOf(AppSettings.isWifiConnected(context)) }
+    val settings = LocalSettings.current
+    val wifi = LocalWifi.current
+    var isWifi by remember { mutableStateOf(wifi.isConnected()) }
 
     LaunchedEffect(bvid, startCid, source) {
-        if (BuildConfig.DEBUG) Log.d(BilibiliApp.TAG, "PlayerScreen: entering bvid=$bvid cid=$startCid source=$source")
+        if (BuildConfig.DEBUG) Log.d("BiliPure", "PlayerScreen: entering bvid=$bvid cid=$startCid source=$source")
         if (bvid.isNotBlank()) {
             vm.load(bvid, startCid, source)
         }
     }
-
-    val networkFactory = remember {
-        OkHttpDataSource.Factory(BilibiliApi.httpClient)
-    }
-    val dataSourceFactory = remember {
-        DefaultDataSource.Factory(context, networkFactory)
-    }
-
-    val buildMediaSource: (PlayerUiState) -> MediaSource = { st ->
-        val dashVideo = st.dashVideo
-        if (st.isDash && dashVideo != null) {
-            val videoMediaItem = MediaItem.fromUri(dashVideo.getUrl())
-            val audioMediaItem = st.dashAudio?.let { MediaItem.fromUri(it.getUrl()) }
-            val videoSource = ProgressiveMediaSource.Factory(dataSourceFactory)
-                .createMediaSource(videoMediaItem)
-            val audioSource = audioMediaItem?.let {
-                ProgressiveMediaSource.Factory(dataSourceFactory)
-                    .createMediaSource(it)
-            }
-            if (audioSource != null) {
-                androidx.media3.exoplayer.source.MergingMediaSource(videoSource, audioSource)
-            } else {
-                videoSource
-            }
-        } else {
-            ProgressiveMediaSource.Factory(dataSourceFactory)
-                .createMediaSource(MediaItem.fromUri(st.videoUrl ?: ""))
-        }
-    }
-
-    fun Player.reportBoundPosition() {
-        val bound = boundEpisode ?: return
-        if (bound.aid == 0L || currentPosition <= 0) return
-        vm.reportProgress(
-            bound.aid, bound.cid,
-            (currentPosition / 1000).coerceAtLeast(1),
-            (duration / 1000).coerceAtLeast(0)
-        )
-    }
-
-    val player = remember {
-        ExoPlayer.Builder(context).build().apply {
-            playWhenReady = true
-            repeatMode = Player.REPEAT_MODE_OFF
-            addListener(object : Player.Listener {
-                override fun onPlaybackStateChanged(state: Int) {
-                    val s = when (state) {
-                        Player.STATE_IDLE -> "IDLE"
-                        Player.STATE_BUFFERING -> "BUFFERING"
-                        Player.STATE_READY -> "READY"
-                        Player.STATE_ENDED -> "ENDED"
-                        else -> "UNKNOWN"
-                    }
-                    Log.d(BilibiliApp.TAG, "Player: state=$s")
-                    playbackState = state
-
-                    if (state == Player.STATE_ENDED) {
-                        val st = vm.uiState.value
-                        if (!st.isLoading && boundEpisode != null && boundEpisode == st.episode) {
-                            val currentIdx = st.pages.indexOfFirst { it.cid == st.currentPage?.cid }
-                            val nextPage = if (currentIdx in 0 until st.pages.size - 1) {
-                                st.pages[currentIdx + 1]
-                            } else {
-                                null
-                            }
-                            this@apply.reportBoundPosition()
-                            if (nextPage != null) {
-                                vm.selectPage(nextPage)
-                            }
-                        }
-                    }
-                }
-
-                override fun onPlayerError(error: PlaybackException) {
-                    Log.e(BilibiliApp.TAG, "Player: ${error.errorCodeName}")
-                    if (boundEpisode != null && boundEpisode == vm.uiState.value.episode) {
-                        this@apply.reportBoundPosition()
-                        vm.playbackFailed()
-                    }
-                }
-
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    Log.d(BilibiliApp.TAG, "Player: isPlaying=$isPlaying")
-                    playing = isPlaying
-                }
-
-                override fun onTracksChanged(tracks: Tracks) {
-                    hasAudioTracks = tracks.groups.any {
-                        it.type == C.TRACK_TYPE_AUDIO && it.isSupported
-                    }
-                }
-
-                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                    isPlayWhenReady = playWhenReady
-                }
-            })
-        }
-    }
-
-    val speedCtl = remember { SpeedController(player) }
 
     // 从详情页直接用流量进入时，用户已经确认。之后每次离开 WiFi 都要重新授权。
     var mobileApproved by remember { mutableStateOf(!isWifi) }
     var pausedByWifi by remember { mutableStateOf(false) }
     var confirmMobileResumePlay by remember { mutableStateOf(false) }
 
+    val networkBlocked = needsPlaybackConfirmation(
+        settings.wifiOnlyPlayback, source == PlaybackSource.LOCAL, isWifi, mobileApproved
+    )
+    val media = rememberMedia3Playback(vm, mediaClient, uiState, networkBlocked)
+    val player = media.player
+    val thumbnails = remember(mediaClient) { ThumbnailLoader(ThumbnailSheetSource(mediaClient)) }
+
     fun togglePlayback() {
         if (player.isPlaying) {
             player.pause()
         } else if (needsPlaybackConfirmation(
-                AppSettings.wifiOnlyPlayback, source == PlaybackSource.LOCAL,
-                AppSettings.isWifiConnected(context), mobileApproved
+                settings.wifiOnlyPlayback, source == PlaybackSource.LOCAL,
+                wifi.isConnected(), mobileApproved
             )
         ) {
             confirmMobileResumePlay = true
@@ -219,11 +114,11 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        WifiMonitor.wifiLost.collect {
+    LaunchedEffect(wifi, player) {
+        wifi.wifiLost.collect {
             isWifi = false
             mobileApproved = false
-            if (AppSettings.wifiOnlyPlayback && source == PlaybackSource.ONLINE && player.playWhenReady) {
+            if (settings.wifiOnlyPlayback && source == PlaybackSource.ONLINE && player.playWhenReady) {
                 pausedByWifi = true
                 player.pause()
                 android.widget.Toast.makeText(context, "WiFi已断开，播放已暂停", android.widget.Toast.LENGTH_SHORT).show()
@@ -231,8 +126,8 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        WifiMonitor.wifiRestored.collect {
+    LaunchedEffect(wifi, player) {
+        wifi.wifiRestored.collect {
             isWifi = true
             mobileApproved = false
             confirmMobileResumePlay = false
@@ -246,13 +141,6 @@ fun PlayerScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            player.reportBoundPosition()
-            if (BuildConfig.DEBUG) Log.d(BilibiliApp.TAG, "PlayerScreen: releasing player")
-            player.run {
-                playWhenReady = false
-                stop()
-                release()
-            }
             if (isFullscreen) {
                 val activity = context as? Activity
                 if (activity != null) {
@@ -265,39 +153,6 @@ fun PlayerScreen(
                     }
                 }
             }
-        }
-    }
-
-    val networkBlocked = needsPlaybackConfirmation(
-        AppSettings.wifiOnlyPlayback, source == PlaybackSource.LOCAL, isWifi, mobileApproved
-    )
-    LaunchedEffect(uiState.episode, uiState.videoUrl, networkBlocked) {
-        val episode = uiState.episode
-        if (uiState.videoUrl == null || episode == null) {
-            boundEpisode = null
-            player.stop()
-            player.clearMediaItems()
-            return@LaunchedEffect
-        }
-        if (networkBlocked) {
-            // 手动暂停后切换网络也应停止预缓冲。恢复时只重建当前分 P。
-            player.stop()
-            return@LaunchedEffect
-        }
-        val startAt = if (boundEpisode == episode) player.currentPosition else uiState.resumePositionMs
-        player.setMediaSource(buildMediaSource(uiState), startAt.coerceAtLeast(0))
-        boundEpisode = episode
-        player.prepare()
-    }
-
-    LaunchedEffect(playing, boundEpisode) {
-        if (playing) {
-            while (true) {
-                delay(30_000)
-                player.reportBoundPosition()
-            }
-        } else if (!player.playWhenReady) {
-            player.reportBoundPosition()
         }
     }
 
@@ -333,13 +188,13 @@ fun PlayerScreen(
     }
 
     val keepScreenOn = shouldKeepScreenOn(
-        enabled = AppSettings.keepScreenOnWhilePlaying,
-        playWhenReady = isPlayWhenReady,
-        playbackState = playbackState
+        enabled = settings.keepScreenOnWhilePlaying,
+        playWhenReady = media.playWhenReady,
+        playbackState = media.playbackState
     )
 
     LaunchedEffect(keepScreenOn) {
-        if (BuildConfig.DEBUG) Log.d(BilibiliApp.TAG, "Player: keepScreenOn=$keepScreenOn")
+        if (BuildConfig.DEBUG) Log.d("BiliPure", "Player: keepScreenOn=$keepScreenOn")
     }
 
     if (isFullscreen) {
@@ -350,7 +205,8 @@ fun PlayerScreen(
             PlayerContent(
                 uiState = uiState,
                 player = player,
-                speedCtl = speedCtl,
+                speedCtl = media.speed,
+                thumbnails = thumbnails,
                 onFullscreenToggle = { toggleFullscreen() },
                 onQualitySelected = { vm.selectQuality(it) },
                 onSubtitleSelected = { vm.selectSubtitle(it) },
@@ -361,8 +217,8 @@ fun PlayerScreen(
                 onRetry = { vm.load(bvid, uiState.currentPage?.cid ?: startCid, source) },
                 isWifi = isWifi,
                 keepScreenOn = keepScreenOn,
-                isPlaying = playing,
-                hasAudioTracks = hasAudioTracks,
+                isPlaying = media.playing,
+                hasAudioTracks = media.hasAudioTracks,
                 danmakuSegments = danmakuSegments,
                 onDanmakuSegmentRequested = { vm.requestDanmakuSegment(it) }
             )
@@ -405,7 +261,8 @@ fun PlayerScreen(
                     PlayerContent(
                         uiState = uiState,
                         player = player,
-                        speedCtl = speedCtl,
+                        speedCtl = media.speed,
+                        thumbnails = thumbnails,
                         onFullscreenToggle = { toggleFullscreen() },
                         onQualitySelected = { vm.selectQuality(it) },
                         onSubtitleSelected = { vm.selectSubtitle(it) },
@@ -416,8 +273,8 @@ fun PlayerScreen(
                         onRetry = { vm.load(bvid, uiState.currentPage?.cid ?: startCid, source) },
                         isWifi = isWifi,
                         keepScreenOn = keepScreenOn,
-                        isPlaying = playing,
-                        hasAudioTracks = hasAudioTracks,
+                        isPlaying = media.playing,
+                        hasAudioTracks = media.hasAudioTracks,
                         danmakuSegments = danmakuSegments,
                         onDanmakuSegmentRequested = { vm.requestDanmakuSegment(it) }
                     )
@@ -437,7 +294,7 @@ fun PlayerScreen(
                                 selected = selected,
                                 onClick = {
                                     if (!selected) {
-                                        player.reportBoundPosition()
+                                        media.reportBoundPosition()
                                         vm.selectPage(page)
                                     }
                                 },
@@ -484,9 +341,10 @@ private fun PlayerContent(
     uiState: com.bilibili.pure.ui.player.PlayerUiState,
     player: Player,
     speedCtl: SpeedController,
+    thumbnails: ThumbnailLoader,
     onFullscreenToggle: () -> Unit,
     onQualitySelected: (QualityOption) -> Unit,
-    onSubtitleSelected: (com.bilibili.pure.data.model.SubtitleTrack?) -> Unit,
+    onSubtitleSelected: (com.bilibili.pure.domain.model.SubtitleTrack?) -> Unit,
     onSubtitlePositionChanged: (Float, Float) -> Unit,
     isFullscreen: Boolean,
     onBack: () -> Unit = {},
@@ -512,7 +370,8 @@ private fun PlayerContent(
             currentTime = timeFormat.format(System.currentTimeMillis())
         }
     }
-    val danmakuEnabled = AppSettings.danmakuEnabled
+    val settings = LocalSettings.current
+    val danmakuEnabled = settings.danmakuEnabled
     val danmakuAvailable = DanmakuLayout.hasDanmakuAvailable(
         isOnline = uiState.videoInfo != null,
         onlineDanmakuCount = uiState.videoInfo?.stat?.danmaku ?: 0L,
@@ -523,15 +382,15 @@ private fun PlayerContent(
         PlayerControlBar(
             onShowPanel = { activePanel = it },
             onDanmakuToggle = {
-                val enabled = !AppSettings.danmakuEnabled
-                AppSettings.danmakuEnabled = enabled
-                if (enabled && !AppSettings.danmakuHintShown) {
+                val enabled = !settings.danmakuEnabled
+                settings.danmakuEnabled = enabled
+                if (enabled && !settings.danmakuHintShown) {
                     android.widget.Toast.makeText(
                         context,
                         "弹幕已开启，长按「弹」可调整显示",
                         android.widget.Toast.LENGTH_SHORT
                     ).show()
-                    AppSettings.danmakuHintShown = true
+                    settings.danmakuHintShown = true
                 } else {
                     android.widget.Toast.makeText(
                         context,
@@ -608,8 +467,8 @@ private fun PlayerContent(
     }
 
     // 进播放页只预热压缩字节，缩略图块在拖动时按需解码。
-    LaunchedEffect(uiState.videoShot) {
-        uiState.videoShot?.spriteUrls?.firstOrNull()?.let { ThumbnailLoader.prefetchSheet(it) }
+    LaunchedEffect(thumbnails, uiState.videoShot) {
+        uiState.videoShot?.spriteUrls?.firstOrNull()?.let { thumbnails.prefetchSheet(it) }
     }
 
     Box(
@@ -648,7 +507,7 @@ private fun PlayerContent(
                                 onFullscreenToggle()
                             }
 
-                            controlBar.attach(ctx, view, speedCtl)
+                            controlBar.attach(ctx, view)
 
                             val playPauseId = ctx.resources.getIdentifier("exo_play_pause", "id", ctx.packageName)
                             view.findViewById<View>(playPauseId)?.setOnClickListener {
@@ -716,7 +575,7 @@ private fun PlayerContent(
                                         // 双击时不会回调，避免双击快进顺手把进度条闪一下。
                                         val visible = controllerVisibilityAfterTap(view.isControllerFullyVisible())
                                         if (visible) view.showController() else view.hideController()
-                                        if (BuildConfig.DEBUG) Log.d(BilibiliApp.TAG, "Gesture: singleTap controller -> $visible")
+                                        if (BuildConfig.DEBUG) Log.d("BiliPure", "Gesture: singleTap controller -> $visible")
                                         return true
                                     }
 
@@ -729,7 +588,7 @@ private fun PlayerContent(
                                             return true
                                         }
                                         val target = doubleTapTargetMs(from, zone, p.duration)
-                                        if (BuildConfig.DEBUG) Log.d(BilibiliApp.TAG, "Gesture: doubleTap x=${e.x.toInt()}/${view.width} zone=$zone from=$from target=$target")
+                                        if (BuildConfig.DEBUG) Log.d("BiliPure", "Gesture: doubleTap x=${e.x.toInt()}/${view.width} zone=$zone from=$from target=$target")
                                         if (target != from) {
                                             p.seekTo(target)
                                             showSeekPreview(target, from, p.duration.coerceAtLeast(0L))
@@ -777,7 +636,7 @@ private fun PlayerContent(
                                                     seekStartPositionMs,
                                                     exoPlayer.duration.coerceAtLeast(0L)
                                                 )
-                                                if (BuildConfig.DEBUG) Log.d(BilibiliApp.TAG, "Gesture: horizontal seek start at ${seekStartPositionMs}ms")
+                                                if (BuildConfig.DEBUG) Log.d("BiliPure", "Gesture: horizontal seek start at ${seekStartPositionMs}ms")
                                                 if (view.isControllerFullyVisible()) {
                                                     view.hideController()
                                                 }
@@ -851,7 +710,7 @@ private fun PlayerContent(
                                             showSpeedToast = true
                                         }
                                         if (isHorizontalSeek) {
-                                            if (BuildConfig.DEBUG) Log.d(BilibiliApp.TAG, "Gesture: seek commit to ${seekPreviewTargetMs}ms")
+                                            if (BuildConfig.DEBUG) Log.d("BiliPure", "Gesture: seek commit to ${seekPreviewTargetMs}ms")
                                             exoPlayer.seekTo(seekPreviewTargetMs)
                                             isHorizontalSeek = false
                                             seekPreviewDismissKey++
@@ -877,6 +736,11 @@ private fun PlayerContent(
                                 }
                             }
                         }
+                    },
+                    onReset = null,
+                    onRelease = { view ->
+                        view.player = null
+                        controlBar.detach()
                     },
                     update = {
                         it.keepScreenOn = keepScreenOn
@@ -1005,6 +869,7 @@ private fun PlayerContent(
             // 只解码当前预览帧对应的那一块缩略图，并随目标帧异步切换。
             val tileBitmap by produceState<ImageBitmap?>(
                 initialValue = null,
+                thumbnails,
                 shot,
                 sheetUrl,
                 frameIndex
@@ -1015,7 +880,7 @@ private fun PlayerContent(
                     // 拖动时目标帧每帧都在变，等手指停下（或慢速拖）再解码，
                     // 避免为中间帧做几十次无用解码。
                     delay(THUMBNAIL_DEBOUNCE_MS)
-                    value = ThumbnailLoader.loadTile(
+                    value = thumbnails.loadTile(
                         url = url,
                         frameIndex = frameIndex,
                         cols = currentShot.cols,

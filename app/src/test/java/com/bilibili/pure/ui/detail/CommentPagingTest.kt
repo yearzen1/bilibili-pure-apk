@@ -1,9 +1,9 @@
 package com.bilibili.pure.ui.detail
 
-import com.bilibili.pure.data.model.CommentContent
-import com.bilibili.pure.data.model.CommentCursor
-import com.bilibili.pure.data.model.CommentItem
-import com.bilibili.pure.data.model.CommentMember
+import com.bilibili.pure.domain.model.CommentContent
+import com.bilibili.pure.domain.model.CommentCursor
+import com.bilibili.pure.domain.model.CommentItem
+import com.bilibili.pure.domain.model.CommentMember
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

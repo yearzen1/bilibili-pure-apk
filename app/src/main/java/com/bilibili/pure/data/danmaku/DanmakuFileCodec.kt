@@ -1,6 +1,6 @@
 package com.bilibili.pure.data.danmaku
 
-import com.bilibili.pure.data.model.DanmakuItem
+import com.bilibili.pure.domain.model.DanmakuItem
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import java.io.File

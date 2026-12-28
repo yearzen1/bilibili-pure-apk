@@ -1,6 +1,6 @@
 package com.bilibili.pure.ui.detail
 
-import com.bilibili.pure.data.model.CommentItem
+import com.bilibili.pure.domain.model.CommentItem
 
 private val NOTE_URL_PATTERN = Regex("note-app|cvid|/read/cv")
 

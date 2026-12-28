@@ -8,15 +8,13 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.media3.ui.PlayerView
-import com.bilibili.pure.data.model.QualityOption
-import com.bilibili.pure.data.model.SubtitleTrack
+import com.bilibili.pure.domain.model.QualityOption
+import com.bilibili.pure.domain.model.SubtitleTrack
 
 class PlayerControlBar(
     private val onShowPanel: (PlayerPanelType) -> Unit,
     private val onDanmakuToggle: () -> Unit = {}
 ) {
-    private var speedCtl: SpeedController? = null
-
     private var speedButton: TextView? = null
     private var qualityButton: TextView? = null
     private var subtitleButton: TextView? = null
@@ -31,9 +29,17 @@ class PlayerControlBar(
     private var danmakuEnabled = true
     private var danmakuButtonEnabledApplied: Boolean? = null
 
-    fun attach(ctx: Context, playerView: PlayerView, speedCtl: SpeedController) {
-        this.speedCtl = speedCtl
+    // 切换分 P 或重试时会重建 PlayerView，旧按钮不能沿用。
+    fun detach() {
+        speedButton = null
+        qualityButton = null
+        subtitleButton = null
+        danmakuButton = null
+        audioButton = null
+        danmakuButtonEnabledApplied = null
+    }
 
+    fun attach(ctx: Context, playerView: PlayerView) {
         val settingsId = ctx.resources.getIdentifier("exo_settings", "id", ctx.packageName)
         if (settingsId == 0) return
 

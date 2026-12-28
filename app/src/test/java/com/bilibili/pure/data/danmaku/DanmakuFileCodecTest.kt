@@ -1,6 +1,6 @@
 package com.bilibili.pure.data.danmaku
 
-import com.bilibili.pure.data.model.DanmakuItem
+import com.bilibili.pure.domain.model.DanmakuItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

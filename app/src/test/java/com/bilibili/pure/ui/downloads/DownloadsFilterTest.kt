@@ -1,6 +1,6 @@
 package com.bilibili.pure.ui.downloads
 
-import com.bilibili.pure.data.model.DownloadInfo
+import com.bilibili.pure.domain.model.DownloadInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

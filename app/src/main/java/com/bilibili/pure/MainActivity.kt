@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -30,8 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import com.bilibili.pure.data.local.AppSettings
-import com.bilibili.pure.data.update.UpdateDownloader
+import com.bilibili.pure.ui.common.*
 import com.bilibili.pure.ui.channel.ChannelScreen
 import com.bilibili.pure.ui.detail.DetailScreen
 import com.bilibili.pure.ui.detail.NoteScreen
@@ -52,7 +50,6 @@ import com.bilibili.pure.ui.theme.BilibiliPureTheme
 import com.bilibili.pure.ui.theme.resolveDarkTheme
 import com.bilibili.pure.ui.update.CheckMode
 import com.bilibili.pure.ui.update.UpdateDialogs
-import com.bilibili.pure.ui.update.UpdateFlowState
 
 class MainActivity : ComponentActivity() {
 
@@ -67,15 +64,25 @@ class MainActivity : ComponentActivity() {
         handleOpenDownloadsIntent(intent)
         // 冷启动时先让首帧渲染出来，再把「补报进度」这类后台活延后执行，
         // 避免和首屏抢主线程与网络。
+        val app = application as BilibiliApp
         lifecycleScope.launch {
             delay(STARTUP_DEFERRED_TASK_DELAY_MS)
-            BilibiliApp.instance.flushProgress()
+            app.flushProgress()
         }
+        val graph = app.graph
         setContent {
-            BilibiliPureTheme(
-                darkTheme = resolveDarkTheme(AppSettings.themeMode, isSystemInDarkTheme())
+            CompositionLocalProvider(
+                LocalViewModels provides graph.viewModels,
+                LocalSettings provides app.settings,
+                LocalWifi provides app.wifi,
+                LocalCommentImages provides graph.images,
+                LocalUpdateFlow provides graph.createUpdateFlow
             ) {
-                MainScreen(openDownloadsRequest)
+                BilibiliPureTheme(
+                    darkTheme = resolveDarkTheme(app.settings.themeMode, isSystemInDarkTheme())
+                ) {
+                    MainScreen(graph, openDownloadsRequest)
+                }
             }
         }
     }
@@ -111,6 +118,7 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(
+    graph: AppGraph,
     openDownloadsRequest: StateFlow<Int> = MutableStateFlow(0)
 ) {
     val navController = rememberNavController()
@@ -137,14 +145,8 @@ fun MainScreen(
         Screen.Profile.route
     )
 
-    val context = LocalContext.current
     val updateScope = rememberCoroutineScope()
-    val updateFlow = remember(updateScope) {
-        UpdateFlowState(
-            scope = updateScope,
-            downloader = UpdateDownloader(context.applicationContext)
-        )
-    }
+    val updateFlow = remember(updateScope, graph) { graph.createUpdateFlow(updateScope) }
     LaunchedEffect(Unit) {
         updateFlow.startCheck(CheckMode.Auto)
     }
@@ -222,6 +224,7 @@ fun MainScreen(
             ) { backStackEntry ->
                 val bvid = backStackEntry.arguments?.getString("bvid") ?: return@composable
                 PlayerScreen(
+                    mediaClient = graph.mediaClient,
                     bvid = bvid,
                     onBack = { navController.popBackStack() },
                     source = PlaybackSource.ONLINE
@@ -239,6 +242,7 @@ fun MainScreen(
                 val bvid = backStackEntry.arguments?.getString("bvid") ?: return@composable
                 val cid = backStackEntry.arguments?.getLong("cid") ?: 0L
                 PlayerScreen(
+                    mediaClient = graph.mediaClient,
                     bvid = bvid,
                     onBack = { navController.popBackStack() },
                     startCid = if (cid != 0L) cid else null,
@@ -257,6 +261,7 @@ fun MainScreen(
                 val bvid = backStackEntry.arguments?.getString("bvid") ?: return@composable
                 val cid = backStackEntry.arguments?.getLong("cid") ?: 0L
                 PlayerScreen(
+                    mediaClient = graph.mediaClient,
                     bvid = bvid,
                     onBack = { navController.popBackStack() },
                     startCid = if (cid != 0L) cid else null,
@@ -326,6 +331,7 @@ fun MainScreen(
             ) { backStackEntry ->
                 val cvid = backStackEntry.arguments?.getString("cvid") ?: return@composable
                 NoteScreen(
+                    repository = graph.comments,
                     cvid = cvid,
                     onBack = { navController.popBackStack() }
                 )

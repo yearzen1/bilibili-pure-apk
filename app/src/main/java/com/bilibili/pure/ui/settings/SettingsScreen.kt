@@ -29,10 +29,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.bilibili.pure.ui.common.LocalSettings
+import com.bilibili.pure.ui.common.LocalUpdateFlow
 import com.bilibili.pure.BuildConfig
-import com.bilibili.pure.data.local.AppSettings
-import com.bilibili.pure.data.update.UpdateChecker
-import com.bilibili.pure.data.update.UpdateDownloader
 import com.bilibili.pure.ui.theme.THEME_DARK
 import com.bilibili.pure.ui.theme.THEME_FOLLOW_SYSTEM
 import com.bilibili.pure.ui.theme.THEME_LIGHT
@@ -40,7 +39,6 @@ import com.bilibili.pure.ui.theme.themeModeLabels
 import com.bilibili.pure.ui.theme.themeRowTitle
 import com.bilibili.pure.ui.theme.resolveDarkTheme
 import com.bilibili.pure.ui.update.UpdateDialogs
-import com.bilibili.pure.ui.update.UpdateFlowState
 
 private val SectionShape = RoundedCornerShape(16.dp)
 
@@ -97,21 +95,18 @@ private fun SettingsRow(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(onBack: () -> Unit = {}) {
-    var wifiOnlyPlayback by remember { mutableStateOf(AppSettings.wifiOnlyPlayback) }
-    var wifiOnlyDownload by remember { mutableStateOf(AppSettings.wifiOnlyDownload) }
-    var keepScreenOn by remember { mutableStateOf(AppSettings.keepScreenOnWhilePlaying) }
-    val themeMode = AppSettings.themeMode
+    val settings = LocalSettings.current
+    var wifiOnlyPlayback by remember { mutableStateOf(settings.wifiOnlyPlayback) }
+    var wifiOnlyDownload by remember { mutableStateOf(settings.wifiOnlyDownload) }
+    var keepScreenOn by remember { mutableStateOf(settings.keepScreenOnWhilePlaying) }
+    val themeMode = settings.themeMode
     var themeDialogVisible by remember { mutableStateOf(false) }
     var themeSelected by remember { mutableStateOf(themeMode) }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val updateFlow = remember {
-        UpdateFlowState(
-            scope = scope,
-            downloader = UpdateDownloader(context.applicationContext)
-        )
-    }
+    val createUpdateFlow = LocalUpdateFlow.current
+    val updateFlow = remember(scope, createUpdateFlow) { createUpdateFlow(scope) }
 
     var feedbackDialogVisible by remember { mutableStateOf(false) }
     var feedbackType by remember { mutableStateOf(FeedbackType.BUG) }
@@ -209,7 +204,7 @@ fun SettingsScreen(onBack: () -> Unit = {}) {
                             checked = keepScreenOn,
                             onCheckedChange = {
                                 keepScreenOn = it
-                                AppSettings.keepScreenOnWhilePlaying = it
+                                settings.keepScreenOnWhilePlaying = it
                             }
                         )
                     }
@@ -234,7 +229,7 @@ fun SettingsScreen(onBack: () -> Unit = {}) {
                             checked = wifiOnlyPlayback,
                             onCheckedChange = {
                                 wifiOnlyPlayback = it
-                                AppSettings.wifiOnlyPlayback = it
+                                settings.wifiOnlyPlayback = it
                             }
                         )
                     }
@@ -251,7 +246,7 @@ fun SettingsScreen(onBack: () -> Unit = {}) {
                             checked = wifiOnlyDownload,
                             onCheckedChange = {
                                 wifiOnlyDownload = it
-                                AppSettings.wifiOnlyDownload = it
+                                settings.wifiOnlyDownload = it
                             }
                         )
                     }
@@ -269,7 +264,7 @@ fun SettingsScreen(onBack: () -> Unit = {}) {
             ) {
                 SettingsRow(
                     title = "检查更新",
-                    subtitle = "当前版本 v${UpdateChecker.CURRENT_VERSION}",
+                    subtitle = "当前版本 v${BuildConfig.VERSION_NAME}",
                     onClick = { updateFlow.startCheck() },
                     trailing = {
                         Icon(
@@ -393,7 +388,7 @@ fun SettingsScreen(onBack: () -> Unit = {}) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    AppSettings.themeMode = themeSelected
+                    settings.themeMode = themeSelected
                     themeDialogVisible = false
                 }) { Text("确定") }
             },

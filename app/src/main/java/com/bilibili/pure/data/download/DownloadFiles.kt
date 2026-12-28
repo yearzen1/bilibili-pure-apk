@@ -1,11 +1,10 @@
 package com.bilibili.pure.data.download
 
-import com.bilibili.pure.data.model.DownloadInfo
+import com.bilibili.pure.domain.download.isActiveTask
+import com.bilibili.pure.domain.download.paused
+import com.bilibili.pure.domain.model.DownloadInfo
 import java.io.File
 import java.util.UUID
-
-internal val DownloadInfo.isActiveTask: Boolean
-    get() = status == DownloadInfo.STATUS_PENDING || status == DownloadInfo.STATUS_DOWNLOADING
 
 /** 名称仅用于展示。每次新建都分配独立路径，续传则使用已经保存的路径。 */
 internal fun newVideoFile(directory: File): File =
@@ -25,9 +24,7 @@ internal fun recoverDownloads(records: List<DownloadInfo>, directory: File): Lis
                 status = DownloadInfo.STATUS_PAUSED, fileSize = 0, speed = 0, totalSize = -1,
                 filePath = newVideoFile(directory).absolutePath
             )
-            record.isActiveTask -> record.copy(
-                status = DownloadInfo.STATUS_PAUSED, fileSize = File(record.filePath).length(), speed = 0
-            )
+            record.isActiveTask -> record.paused(File(record.filePath).length())
             else -> record
         }
     }

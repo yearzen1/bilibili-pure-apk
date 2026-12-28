@@ -4,19 +4,20 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bilibili.pure.BilibiliApp
-import com.bilibili.pure.data.api.BilibiliApi
-import com.bilibili.pure.data.fav.extractFolderCovers
-import com.bilibili.pure.data.model.CommentCursor
-import com.bilibili.pure.data.model.CommentItem
-import com.bilibili.pure.data.model.FavFolder
-import com.bilibili.pure.data.model.SeasonArchiveItem
-import com.bilibili.pure.data.model.SeasonMeta
-import com.bilibili.pure.data.model.UgcSeason
-import com.bilibili.pure.data.model.VideoInfo
-import com.bilibili.pure.data.repository.ChannelRepository
-import com.bilibili.pure.data.repository.CommentRepository
-import com.bilibili.pure.data.repository.PlaybackRepository
-import com.bilibili.pure.data.repository.FavoriteRepository
+import com.bilibili.pure.domain.port.SessionPort
+import com.bilibili.pure.domain.download.DownloadActions
+import com.bilibili.pure.domain.lists.extractFolderCovers
+import com.bilibili.pure.domain.model.CommentCursor
+import com.bilibili.pure.domain.model.CommentItem
+import com.bilibili.pure.domain.model.FavFolder
+import com.bilibili.pure.domain.model.SeasonArchiveItem
+import com.bilibili.pure.domain.model.SeasonMeta
+import com.bilibili.pure.domain.model.UgcSeason
+import com.bilibili.pure.domain.model.VideoInfo
+import com.bilibili.pure.domain.port.ChannelPort
+import com.bilibili.pure.domain.port.CommentPort
+import com.bilibili.pure.domain.port.PlaybackPort
+import com.bilibili.pure.domain.port.FavoritePort
 import com.bilibili.pure.util.decodeHtmlEntities
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -129,19 +130,16 @@ data class DetailUiState(
 )
 
 class DetailViewModel(
-    private val playback: PlaybackRepository = PlaybackRepository(),
-    private val comments: CommentRepository = CommentRepository(),
-    private val favorites: FavoriteRepository = FavoriteRepository(),
-    private val channel: ChannelRepository = ChannelRepository()
+    private val playback: PlaybackPort,
+    private val comments: CommentPort,
+    private val favorites: FavoritePort,
+    private val channel: ChannelPort,
+    private val sessions: SessionPort,
+    val downloads: DownloadActions
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DetailUiState())
     val uiState: StateFlow<DetailUiState> = _uiState.asStateFlow()
-    internal val downloads by lazy {
-        val app = BilibiliApp.instance
-        val manager = com.bilibili.pure.data.download.DownloadManager.getInstance(app)
-        DownloadActions(manager::getDownload, playback::getPlayUrlDash, manager::startBatchDownload)
-    }
 
     private var commentsRequestGeneration = 0L
 
@@ -152,7 +150,7 @@ class DetailViewModel(
 
     fun load(bvid: String) {
         Log.d(BilibiliApp.TAG, "load detail: bvid=$bvid")
-        val isLoggedIn = BilibiliApi.loginCookies.isNotEmpty()
+        val isLoggedIn = sessions.uid != null
         _uiState.value = DetailUiState(
             isLoading = true,
             isLoggedIn = isLoggedIn,
@@ -190,7 +188,7 @@ class DetailViewModel(
     }
 
     private suspend fun checkFavoured(aid: Long) {
-        if (BilibiliApi.loginCookies.isEmpty()) return
+        if (sessions.uid == null) return
         favorites.checkFavoured(aid)
             .onSuccess { favoured ->
                 _uiState.value = _uiState.value.copy(
@@ -250,7 +248,7 @@ class DetailViewModel(
         }
     }
 
-    private fun favUid(): Long? = parseDedeUserId(BilibiliApi.loginCookies)
+    private fun favUid(): Long? = sessions.uid?.toLongOrNull()
 
     private fun openFavPicker(aid: Long) {
         val uid = favUid() ?: return

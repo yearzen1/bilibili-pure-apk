@@ -1,5 +1,7 @@
 package com.bilibili.pure.ui.favorites
 
+import com.bilibili.pure.ui.common.LocalViewModels
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -24,8 +26,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.bilibili.pure.data.model.FavFolder
-import com.bilibili.pure.data.model.FavResourceItem
+import com.bilibili.pure.domain.model.FavFolder
+import com.bilibili.pure.domain.model.FavResourceItem
 import com.bilibili.pure.ui.common.AppBarSearchActions
 import com.bilibili.pure.ui.common.AppBarSearchTitle
 import com.bilibili.pure.ui.common.CreateFolderDialog
@@ -45,7 +47,7 @@ private val FavVideoSpec = VideoCardSpec(selectable = true)
 fun FavoritesScreen(
     onBack: () -> Unit,
     onVideoClick: (bvid: String) -> Unit,
-    viewModel: FavoritesViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    viewModel: FavoritesViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = LocalViewModels.current)
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val folderListState = rememberLazyListState()

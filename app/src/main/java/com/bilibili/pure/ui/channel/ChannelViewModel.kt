@@ -3,16 +3,14 @@ package com.bilibili.pure.ui.channel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.bilibili.pure.BilibiliApp
-import com.bilibili.pure.data.api.BilibiliApi
-import com.bilibili.pure.data.model.SeasonArchiveItem
-import com.bilibili.pure.data.model.SeasonMeta
-import com.bilibili.pure.data.model.SeasonSummary
-import com.bilibili.pure.data.model.SpaceAccInfo
-import com.bilibili.pure.data.model.UserCardData
-import com.bilibili.pure.data.model.UserSpacePage
-import com.bilibili.pure.data.model.UserVideoItem
-import com.bilibili.pure.data.repository.ChannelRepository
+import com.bilibili.pure.domain.model.SeasonArchiveItem
+import com.bilibili.pure.domain.model.SeasonMeta
+import com.bilibili.pure.domain.model.SeasonSummary
+import com.bilibili.pure.domain.model.SpaceAccInfo
+import com.bilibili.pure.domain.model.UserCardData
+import com.bilibili.pure.domain.model.UserVideoItem
+import com.bilibili.pure.domain.port.ChannelPort
+import com.bilibili.pure.domain.port.SessionPort
 import com.bilibili.pure.ui.common.QueryRunner
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -53,7 +51,8 @@ data class ChannelUiState(
 )
 
 class ChannelViewModel(
-    private val repository: ChannelRepository = ChannelRepository()
+    private val repository: ChannelPort,
+    private val sessions: SessionPort
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ChannelUiState())
@@ -65,8 +64,8 @@ class ChannelViewModel(
         if (mid == _uiState.value.mid) return
         searchRequests.cancel()
         seasonRequests.cancel()
-        val isLoggedIn = BilibiliApi.loginCookies.isNotEmpty()
-        Log.d(BilibiliApp.TAG, "ChannelVM: load mid=$mid isLoggedIn=$isLoggedIn")
+        val isLoggedIn = sessions.uid != null
+        Log.d("BiliPure", "ChannelVM: load mid=$mid isLoggedIn=$isLoggedIn")
         viewModelScope.launch {
             _uiState.value = ChannelUiState(
                 mid = mid,
@@ -77,7 +76,7 @@ class ChannelViewModel(
             repository.getUserVideos(mid)
                 .onSuccess { (videos, page) ->
                     if (mid != _uiState.value.mid) return@onSuccess
-                    Log.d(BilibiliApp.TAG, "ChannelVM: loaded ${videos.size} videos")
+                    Log.d("BiliPure", "ChannelVM: loaded ${videos.size} videos")
                     val defaultInfo = videos.firstOrNull()?.let { video ->
                         SpaceAccInfo(
                             mid = video.mid,
@@ -99,7 +98,7 @@ class ChannelViewModel(
                     loadSpaceInfo(mid)
                 }
                 .onFailure { e ->
-                    Log.e(BilibiliApp.TAG, "ChannelVM: load failed", e)
+                    Log.e("BiliPure", "ChannelVM: load failed", e)
                     if (mid != _uiState.value.mid) return@onFailure
                     _uiState.value = _uiState.value.copy(error = e.message, isLoading = false, followStatusLoading = false)
                 }
@@ -121,7 +120,7 @@ class ChannelViewModel(
                 )
             }
             .onFailure {
-                Log.e(BilibiliApp.TAG, "ChannelVM: loadSpaceInfo failed", it)
+                Log.e("BiliPure", "ChannelVM: loadSpaceInfo failed", it)
             }
         if (_uiState.value.mid != mid || !_uiState.value.isLoggedIn) return
         repository.checkRelation(mid)
@@ -134,7 +133,7 @@ class ChannelViewModel(
             }
             .onFailure { e ->
                 if (_uiState.value.mid != mid) return@onFailure
-                Log.e(BilibiliApp.TAG, "ChannelVM: checkRelation also failed", e)
+                Log.e("BiliPure", "ChannelVM: checkRelation also failed", e)
                 _uiState.value = _uiState.value.copy(followStatusLoading = false)
             }
     }
@@ -155,7 +154,7 @@ class ChannelViewModel(
                 }
                 .onFailure { e ->
                     if (_uiState.value.mid != state.mid) return@onFailure
-                    Log.e(BilibiliApp.TAG, "ChannelVM: toggleFollow failed", e)
+                    Log.e("BiliPure", "ChannelVM: toggleFollow failed", e)
                     _uiState.value = _uiState.value.copy(isTogglingFollow = false)
                 }
         }

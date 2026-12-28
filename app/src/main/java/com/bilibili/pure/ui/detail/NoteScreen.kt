@@ -20,8 +20,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.bilibili.pure.data.model.NoteArticle
-import com.bilibili.pure.data.repository.CommentRepository
+import com.bilibili.pure.domain.model.NoteArticle
+import com.bilibili.pure.domain.port.CommentPort
 
 private const val DESKTOP_UA =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -63,9 +63,9 @@ private class NoteJsBridge(private val onOpenPre: (String) -> Unit) {
 @Composable
 fun NoteScreen(
     cvid: String,
+    repository: CommentPort,
     onBack: () -> Unit
 ) {
-    val repository = remember { CommentRepository() }
     var state by remember { mutableStateOf<NoteLoadState>(NoteLoadState.Loading) }
     var fullscreenPre by remember { mutableStateOf<String?>(null) }
 

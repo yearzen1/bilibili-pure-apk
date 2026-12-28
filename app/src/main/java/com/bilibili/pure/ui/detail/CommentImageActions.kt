@@ -11,16 +11,16 @@ import android.provider.MediaStore
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.bilibili.pure.BuildConfig
-import com.bilibili.pure.data.api.BilibiliApi
+import okhttp3.Call
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.File
 
-object CommentImageActions {
+class CommentImageActions(private val client: Call.Factory) {
 
-    private const val CLIP_SUBDIR = "comment_images"
-    private const val FILENAME_PREFIX = "comment_"
+    private val CLIP_SUBDIR = "comment_images"
+    private val FILENAME_PREFIX = "comment_"
 
     private fun fixUrl(url: String): String = when {
         url.startsWith("//") -> "https:$url"
@@ -30,7 +30,7 @@ object CommentImageActions {
 
     private suspend fun downloadBytes(url: String): ByteArray = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(fixUrl(url)).build()
-        BilibiliApi.httpClient.newCall(request).execute().use { response ->
+        client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw Exception("HTTP ${response.code}")
             response.body?.bytes() ?: throw Exception("Empty response body")
         }

@@ -2,12 +2,9 @@ package com.bilibili.pure.ui.history
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.bilibili.pure.data.model.HistoryItem
-import com.bilibili.pure.data.model.HistorySearchItem
-import com.bilibili.pure.data.model.HistoryPage
-import com.bilibili.pure.data.model.VideoOwner
-import com.bilibili.pure.data.model.VideoStat
-import com.bilibili.pure.data.repository.HistoryRepository
+import com.bilibili.pure.domain.lists.LoadHistoryPage
+import com.bilibili.pure.domain.model.HistoryItem
+import com.bilibili.pure.domain.port.HistoryPort
 import com.bilibili.pure.ui.common.QueryRunner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -25,17 +22,8 @@ data class HistoryUiState(
     val hasMore: Boolean = false
 )
 
-class HistoryViewModel(
-    private val repository: HistoryRepository = HistoryRepository()
-) : ViewModel() {
-
-    private val pager = HistoryPager(viewModelScope) { keyword, page ->
-        if (keyword.isEmpty()) {
-            repository.getHistory(page = page)
-        } else {
-            repository.searchHistory(keyword, page).map { list -> list.map { it.toHistoryItem() }.filter { it.bvid.isNotBlank() } }
-        }
-    }
+class HistoryViewModel(repository: HistoryPort) : ViewModel() {
+    private val pager = HistoryPager(viewModelScope, loadPage = LoadHistoryPage(repository)::invoke)
 
     val uiState = pager.uiState
 
@@ -44,21 +32,6 @@ class HistoryViewModel(
     fun loadMore() = pager.loadMore()
 
     fun setSearchQuery(query: String) = pager.setSearchQuery(query)
-
-    private fun HistorySearchItem.toHistoryItem() = HistoryItem(
-        bvid = history?.bvid ?: "",
-        aid = history?.oid ?: 0,
-        title = title,
-        pic = cover,
-        owner = VideoOwner(mid = authorMid, name = authorName, face = authorFace ?: ""),
-        stat = VideoStat(),
-        duration = duration,
-        progress = progress,
-        viewAt = viewAt,
-        cid = history?.cid ?: 0,
-        page = history?.let { HistoryPage(page = it.page, part = it.part) },
-        videos = videos
-    )
 }
 
 internal class HistoryPager(

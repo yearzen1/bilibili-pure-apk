@@ -16,7 +16,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.em
 import coil.compose.AsyncImage
-import com.bilibili.pure.data.model.EmoteInfo
+import com.bilibili.pure.domain.model.EmoteInfo
 import com.bilibili.pure.util.fixPic
 
 @Composable

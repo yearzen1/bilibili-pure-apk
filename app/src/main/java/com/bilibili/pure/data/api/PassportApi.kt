@@ -68,10 +68,10 @@ interface PassportApi {
     ): ApiResponse<WebLoginData>
 
     companion object {
-        fun create(): PassportApi {
+        fun create(client: okhttp3.OkHttpClient): PassportApi {
             return Retrofit.Builder()
                 .baseUrl("https://passport.bilibili.com/")
-                .client(BilibiliApi.httpClient)
+                .client(client)
                 .addConverterFactory(GsonConverterFactory.create())
                 .build()
                 .create(PassportApi::class.java)

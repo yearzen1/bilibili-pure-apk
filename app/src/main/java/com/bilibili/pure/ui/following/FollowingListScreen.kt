@@ -1,5 +1,7 @@
 package com.bilibili.pure.ui.following
 
+import com.bilibili.pure.ui.common.LocalViewModels
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,7 +18,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.bilibili.pure.data.model.FollowingItem
+import com.bilibili.pure.domain.model.FollowingItem
 import com.bilibili.pure.ui.common.AppBarSearchActions
 import com.bilibili.pure.ui.common.AppBarSearchTitle
 import com.bilibili.pure.ui.common.DismissSelectionCard
@@ -30,7 +32,7 @@ import kotlinx.coroutines.delay
 fun FollowingListScreen(
     onBack: () -> Unit = {},
     onUploaderClick: (mid: Long) -> Unit = {},
-    viewModel: FollowingListViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    viewModel: FollowingListViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = LocalViewModels.current)
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val searchState = rememberAppBarSearchState()
