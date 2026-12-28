@@ -12,7 +12,7 @@ import com.bilibili.pure.data.model.SpaceAccInfo
 import com.bilibili.pure.data.model.UserCardData
 import com.bilibili.pure.data.model.UserSpacePage
 import com.bilibili.pure.data.model.UserVideoItem
-import com.bilibili.pure.data.repository.BilibiliRepository
+import com.bilibili.pure.data.repository.ChannelRepository
 import com.bilibili.pure.ui.common.QueryRunner
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -55,7 +55,7 @@ data class ChannelUiState(
 )
 
 class ChannelViewModel(
-    private val repository: BilibiliRepository = BilibiliRepository()
+    private val repository: ChannelRepository = ChannelRepository()
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ChannelUiState())

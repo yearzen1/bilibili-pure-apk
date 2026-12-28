@@ -7,7 +7,7 @@ import com.bilibili.pure.data.model.HistorySearchItem
 import com.bilibili.pure.data.model.HistoryPage
 import com.bilibili.pure.data.model.VideoOwner
 import com.bilibili.pure.data.model.VideoStat
-import com.bilibili.pure.data.repository.BilibiliRepository
+import com.bilibili.pure.data.repository.HistoryRepository
 import com.bilibili.pure.ui.common.QueryRunner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -26,12 +26,11 @@ data class HistoryUiState(
 )
 
 class HistoryViewModel(
-    private val repository: BilibiliRepository = BilibiliRepository()
+    private val repository: HistoryRepository = HistoryRepository()
 ) : ViewModel() {
 
     private val pager = HistoryPager(viewModelScope) { keyword, page ->
         if (keyword.isEmpty()) {
-            if (page == 1) repository.clearHistoryCache()
             repository.getHistory(page = page)
         } else {
             repository.searchHistory(keyword, page).map { list -> list.map { it.toHistoryItem() }.filter { it.bvid.isNotBlank() } }

@@ -21,7 +21,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.bilibili.pure.data.model.NoteArticle
-import com.bilibili.pure.data.repository.BilibiliRepository
+import com.bilibili.pure.data.repository.CommentRepository
 
 private const val DESKTOP_UA =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -65,7 +65,7 @@ fun NoteScreen(
     cvid: String,
     onBack: () -> Unit
 ) {
-    val repository = remember { BilibiliRepository() }
+    val repository = remember { CommentRepository() }
     var state by remember { mutableStateOf<NoteLoadState>(NoteLoadState.Loading) }
     var fullscreenPre by remember { mutableStateOf<String?>(null) }
 

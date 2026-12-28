@@ -14,7 +14,7 @@ import com.bilibili.pure.data.download.DownloadManager
 import com.bilibili.pure.data.local.PendingReportManager
 import com.bilibili.pure.data.local.ProgressSync
 import com.bilibili.pure.data.local.SessionStore
-import com.bilibili.pure.data.repository.BilibiliRepository
+import com.bilibili.pure.data.repository.HistoryRepository
 import com.bilibili.pure.data.local.AppSettings
 import com.bilibili.pure.data.local.WifiMonitor
 import kotlinx.coroutines.CoroutineScope
@@ -29,7 +29,7 @@ class BilibiliApp : Application(), ImageLoaderFactory {
 
     private val progress by lazy {
         val queue = PendingReportManager(getSharedPreferences("bili_prefs", MODE_PRIVATE))
-        val repository = BilibiliRepository()
+        val repository = HistoryRepository()
         ProgressSync({ sessions.current }, queue::all, queue::add, queue::remove) { session, aid, cid, seconds ->
             repository.reportProgress(session, aid, cid, seconds).isSuccess
         }

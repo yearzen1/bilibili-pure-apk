@@ -13,7 +13,10 @@ import com.bilibili.pure.data.model.SeasonArchiveItem
 import com.bilibili.pure.data.model.SeasonMeta
 import com.bilibili.pure.data.model.UgcSeason
 import com.bilibili.pure.data.model.VideoInfo
-import com.bilibili.pure.data.repository.BilibiliRepository
+import com.bilibili.pure.data.repository.ChannelRepository
+import com.bilibili.pure.data.repository.CommentRepository
+import com.bilibili.pure.data.repository.PlaybackRepository
+import com.bilibili.pure.data.repository.FavoriteRepository
 import com.bilibili.pure.util.decodeHtmlEntities
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -128,7 +131,10 @@ data class DetailUiState(
 )
 
 class DetailViewModel(
-    private val repository: BilibiliRepository = BilibiliRepository()
+    private val playback: PlaybackRepository = PlaybackRepository(),
+    private val comments: CommentRepository = CommentRepository(),
+    private val favorites: FavoriteRepository = FavoriteRepository(),
+    private val channel: ChannelRepository = ChannelRepository()
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DetailUiState())
@@ -136,7 +142,7 @@ class DetailViewModel(
     internal val downloads by lazy {
         val app = BilibiliApp.instance
         val manager = com.bilibili.pure.data.download.DownloadManager.getInstance(app)
-        DownloadActions(manager::getDownload, repository::getPlayUrlDash, manager::startBatchDownload)
+        DownloadActions(manager::getDownload, playback::getPlayUrlDash, manager::startBatchDownload)
     }
 
     private var commentsRequestGeneration = 0L
@@ -158,7 +164,7 @@ class DetailViewModel(
         val commentsGeneration = startCommentRequest()
 
         viewModelScope.launch {
-            repository.getVideoInfo(bvid)
+            playback.getVideoInfo(bvid)
                 .onSuccess { info ->
                     Log.d(BilibiliApp.TAG, "detail loaded: title=${info.title} aid=${info.aid}")
                     _uiState.value = _uiState.value.copy(
@@ -187,7 +193,7 @@ class DetailViewModel(
 
     private suspend fun checkFavoured(aid: Long) {
         if (BilibiliApi.loginCookies.isEmpty()) return
-        repository.checkFavoured(aid)
+        favorites.checkFavoured(aid)
             .onSuccess { favoured ->
                 _uiState.value = _uiState.value.copy(
                     isFavorited = favoured,
@@ -202,7 +208,7 @@ class DetailViewModel(
 
     private suspend fun checkFollowStatus(mid: Long) {
         withContext(NonCancellable) {
-            repository.checkRelation(mid)
+            channel.checkRelation(mid)
         }
             .onSuccess { followed ->
                 _uiState.value = _uiState.value.copy(
@@ -222,7 +228,7 @@ class DetailViewModel(
         _uiState.value = state.copy(isTogglingFollow = true)
         viewModelScope.launch {
             val act = if (state.isFollowed) 2 else 1
-            repository.modifyRelation(fid = mid, act = act)
+            channel.modifyRelation(fid = mid, act = act)
                 .onSuccess {
                     _uiState.value = _uiState.value.copy(
                         isFollowed = !state.isFollowed,
@@ -260,7 +266,7 @@ class DetailViewModel(
             isTogglingFavorite = true
         )
         viewModelScope.launch {
-            repository.getFavFolders(uid, rid = aid)
+            favorites.getFavFolders(uid, rid = aid)
                 .onSuccess { folders ->
                     _uiState.value = _uiState.value.copy(
                         favPickerLoading = false,
@@ -305,7 +311,7 @@ class DetailViewModel(
         val params = favDealParams(favor = true, folderIds = listOf(folderId)) ?: return
         _uiState.value = state.copy(isTogglingFavorite = true)
         viewModelScope.launch {
-            repository.dealFavResource(
+            favorites.dealFavResource(
                 rid = aid,
                 addMediaIds = params.addMediaIds,
                 delMediaIds = params.delMediaIds
@@ -335,7 +341,7 @@ class DetailViewModel(
         val uid = favUid() ?: return
         _uiState.value = _uiState.value.copy(isTogglingFavorite = true)
         viewModelScope.launch {
-            repository.getFavFolders(uid, rid = aid)
+            favorites.getFavFolders(uid, rid = aid)
                 .onSuccess { folders ->
                     var ids = favouredFolderIds(folders)
                     if (ids.isEmpty()) {
@@ -346,7 +352,7 @@ class DetailViewModel(
                         _uiState.value = _uiState.value.copy(isTogglingFavorite = false)
                         return@onSuccess
                     }
-                    repository.dealFavResource(
+                    favorites.dealFavResource(
                         rid = aid,
                         addMediaIds = params.addMediaIds,
                         delMediaIds = params.delMediaIds
@@ -392,7 +398,7 @@ class DetailViewModel(
         if (title.isBlank()) return
         _uiState.value = state.copy(creatingFolder = true)
         viewModelScope.launch {
-            repository.addFavFolder(title = title.trim(), intro = intro, privacy = privacy)
+            favorites.addFavFolder(title = title.trim(), intro = intro, privacy = privacy)
                 .onSuccess { newId ->
                     val s = _uiState.value
                     val newFolders = s.favFolders + FavFolder(
@@ -424,7 +430,7 @@ class DetailViewModel(
         if (!isCurrentCommentRequest(requestGeneration, commentsRequestGeneration)) return
         Log.d(BilibiliApp.TAG, "load comments: aid=$aid mode=$mode")
         _uiState.value = _uiState.value.copy(loadingComments = true)
-        repository.getComments(aid, mode = mode)
+        comments.getComments(aid, mode = mode)
             .onSuccess { commentList ->
                 if (!isCurrentCommentRequest(requestGeneration, commentsRequestGeneration)) return@onSuccess
                 val pinned = appendUniqueComments(
@@ -490,7 +496,7 @@ class DetailViewModel(
         val liked = original.action != 1
         _uiState.value = applyLike(state, rpid, liked)
         viewModelScope.launch {
-            repository.likeComment(aid, rpid, liked)
+            comments.likeComment(aid, rpid, liked)
                 .onSuccess {
                     _uiState.value = _uiState.value.copy(
                         togglingLikes = _uiState.value.togglingLikes - rpid
@@ -555,7 +561,7 @@ class DetailViewModel(
         val requestGeneration = commentsRequestGeneration
         viewModelScope.launch {
             _uiState.value = state.copy(loadingMore = true, commentPageFailed = false)
-            repository.getComments(aid, page = requestedCursor, mode = state.commentSortMode)
+            comments.getComments(aid, page = requestedCursor, mode = state.commentSortMode)
                 .onSuccess { commentList ->
                     if (!isCurrentCommentRequest(requestGeneration, commentsRequestGeneration)) return@onSuccess
                     val pinnedRpids = _uiState.value.pinnedComments.map { it.rpid }.toSet()
@@ -600,7 +606,7 @@ class DetailViewModel(
             _uiState.value = _uiState.value.copy(
                 replyThreads = _uiState.value.replyThreads + (rpid to ReplyThread(isLoading = true))
             )
-            repository.getReplies(aid, rpid, page = 1)
+            comments.getReplies(aid, rpid, page = 1)
                 .onSuccess { commentList ->
                     val items = appendUniqueComments(
                         emptyList(),
@@ -633,7 +639,7 @@ class DetailViewModel(
                 replyThreads = _uiState.value.replyThreads + (rpid to thread.copy(isLoading = true))
             )
             val nextPage = thread.currentPage + 1
-            repository.getReplies(aid, rpid, page = nextPage)
+            comments.getReplies(aid, rpid, page = nextPage)
                 .onSuccess { commentList ->
                     val newItems = (commentList.replies ?: emptyList()).map { c ->
                         c.copy(content = c.content.copy(message = decodeHtmlEntities(c.content.message)))
@@ -671,7 +677,7 @@ class DetailViewModel(
             collectionSortDesc = sortDesc
         )
         viewModelScope.launch {
-            repository.getSeasonArchives(mid = mid, seasonId = seasonId, pageNum = 1, sortReverse = sortDesc)
+            channel.getSeasonArchives(mid = mid, seasonId = seasonId, pageNum = 1, sortReverse = sortDesc)
                 .onSuccess { data ->
                     val archives = data.archives ?: emptyList()
                     val meta = data.meta
@@ -697,7 +703,7 @@ class DetailViewModel(
         val nextPage = state.collectionPage + 1
         _uiState.value = state.copy(collectionLoadingMore = true)
         viewModelScope.launch {
-            repository.getSeasonArchives(mid = mid, seasonId = seasonId, pageNum = nextPage, sortReverse = state.collectionSortDesc)
+            channel.getSeasonArchives(mid = mid, seasonId = seasonId, pageNum = nextPage, sortReverse = state.collectionSortDesc)
                 .onSuccess { data ->
                     val archives = data.archives ?: emptyList()
                     _uiState.value = _uiState.value.copy(

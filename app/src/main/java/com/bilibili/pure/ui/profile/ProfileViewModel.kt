@@ -6,7 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.bilibili.pure.BilibiliApp
 import com.bilibili.pure.data.model.NavInfo
-import com.bilibili.pure.data.repository.BilibiliRepository
+import com.bilibili.pure.data.repository.ChannelRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,7 +20,7 @@ data class ProfileUiState(
 class ProfileViewModel(application: Application) : AndroidViewModel(application) {
 
     private val sessions = BilibiliApp.instance.sessions
-    private val repository = BilibiliRepository()
+    private val repository = ChannelRepository()
 
     private val _navInfo = MutableStateFlow<NavInfo?>(null)
     val navInfo: StateFlow<NavInfo?> = _navInfo.asStateFlow()

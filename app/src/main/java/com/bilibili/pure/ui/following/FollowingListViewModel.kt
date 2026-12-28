@@ -6,7 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.bilibili.pure.BilibiliApp
 import com.bilibili.pure.data.api.BilibiliApi
 import com.bilibili.pure.data.model.FollowingItem
-import com.bilibili.pure.data.repository.BilibiliRepository
+import com.bilibili.pure.data.repository.ChannelRepository
 import com.bilibili.pure.ui.common.QueryRunner
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,7 +25,7 @@ data class FollowingUiState(
 )
 
 class FollowingListViewModel(
-    private val repository: BilibiliRepository = BilibiliRepository()
+    private val repository: ChannelRepository = ChannelRepository()
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(FollowingUiState())

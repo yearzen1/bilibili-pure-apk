@@ -12,7 +12,7 @@ import com.bilibili.pure.data.local.SubtitlePreference
 import com.bilibili.pure.data.local.SubtitlePreferenceManager
 import com.bilibili.pure.data.model.*
 import com.bilibili.pure.data.download.DownloadManager
-import com.bilibili.pure.data.repository.BilibiliRepository
+import com.bilibili.pure.data.repository.PlaybackRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,7 +49,7 @@ data class PlayerUiState(
 )
 
 class PlayerViewModel(
-    private val repository: BilibiliRepository = BilibiliRepository(),
+    private val repository: PlaybackRepository = PlaybackRepository(),
     private val playbackProgressManager: PlaybackProgressManager = PlaybackProgressManager(
         BilibiliApp.instance.getSharedPreferences("bili_prefs", Context.MODE_PRIVATE)
     ),

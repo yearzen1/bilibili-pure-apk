@@ -5,7 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.bilibili.pure.BilibiliApp
 import com.bilibili.pure.data.local.SearchHistoryManager
 import com.bilibili.pure.data.model.SearchVideoItem
-import com.bilibili.pure.data.repository.BilibiliRepository
+import com.bilibili.pure.data.repository.SearchRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,7 +39,7 @@ data class SearchUiState(
 )
 
 class SearchViewModel(
-    source: VideoSearch = VideoSearch(BilibiliRepository()::search)
+    source: VideoSearch = VideoSearch(SearchRepository()::search)
 ) : ViewModel() {
 
     private val historyManager = SearchHistoryManager(

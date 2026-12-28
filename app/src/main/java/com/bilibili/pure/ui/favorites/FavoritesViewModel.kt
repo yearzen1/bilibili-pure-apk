@@ -8,7 +8,7 @@ import com.bilibili.pure.data.api.BilibiliApi
 import com.bilibili.pure.data.fav.extractFolderCovers
 import com.bilibili.pure.data.model.FavFolder
 import com.bilibili.pure.data.model.FavResourceItem
-import com.bilibili.pure.data.repository.BilibiliRepository
+import com.bilibili.pure.data.repository.FavoriteRepository
 import com.bilibili.pure.ui.common.QueryRunner
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -86,7 +86,7 @@ internal fun nextSelectAll(selected: Set<Long>, allIds: List<Long>): Set<Long> =
 
 class FavoritesViewModel : ViewModel() {
 
-    private val repository = BilibiliRepository()
+    private val repository = FavoriteRepository()
     private val resourcePages = QueryRunner(viewModelScope)
     private val _uiState = MutableStateFlow(FavoritesUiState())
     val uiState: StateFlow<FavoritesUiState> = _uiState.asStateFlow()

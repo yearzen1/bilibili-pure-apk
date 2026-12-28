@@ -9,7 +9,7 @@ import com.bilibili.pure.data.api.BilibiliApi
 import com.bilibili.pure.data.danmaku.DanmakuFileCodec
 import com.bilibili.pure.data.model.DanmakuItem
 import com.bilibili.pure.data.model.DownloadInfo
-import com.bilibili.pure.data.repository.BilibiliRepository
+import com.bilibili.pure.data.repository.PlaybackRepository
 import com.bilibili.pure.data.local.AppSettings
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
@@ -40,6 +40,7 @@ class DownloadManager(private val context: Context) {
         }
     }
 
+    private val repository by lazy { PlaybackRepository() }
     private val gson = Gson()
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val store = DownloadListStore(
@@ -211,21 +212,8 @@ class DownloadManager(private val context: Context) {
         return queueCoordinator.enqueue(requests)
     }
 
-    private suspend fun resolveDownloadUrl(download: DownloadInfo): String? {
-        val api = BilibiliApi.create()
-        val response = withContext(Dispatchers.IO) {
-            api.getPlayUrl(bvid = download.bvid, cid = download.cid, qn = download.quality)
-        }
-        if (response.code != 0) {
-            Log.w(TAG, "Batch download API error for P${download.page}: ${response.message}")
-            return null
-        }
-        val url = response.data?.durl?.firstOrNull()?.url
-        if (url.isNullOrEmpty()) {
-            Log.w(TAG, "Batch download: no URL for P${download.page} ${download.part}")
-        }
-        return url
-    }
+    private suspend fun resolveDownloadUrl(download: DownloadInfo): String? =
+        repository.getPlayUrl(download.bvid, download.cid, download.quality).getOrNull()
 
     @Synchronized
     private fun startResolvedDownload(info: DownloadInfo, url: String) {
@@ -340,7 +328,6 @@ class DownloadManager(private val context: Context) {
             return
         }
         try {
-            val repository = BilibiliRepository()
             val tracks = repository.getSubtitleTracks(info.aid, info.cid).getOrNull()
             if (tracks.isNullOrEmpty()) {
                 Log.d(TAG, "Subtitle skip: no tracks for ${info.id}")
@@ -390,7 +377,6 @@ class DownloadManager(private val context: Context) {
             return
         }
 
-        val repository = BilibiliRepository()
         val totalSegments = DanmakuFileCodec.segmentCount(durationSec)
             .coerceAtMost(MAX_DANMAKU_SEGMENTS)
         if (totalSegments <= 0) return
@@ -429,7 +415,7 @@ class DownloadManager(private val context: Context) {
     /** 旧记录没有 durationSec 时，用视频信息接口兜底解析当前分 P 时长。 */
     private suspend fun resolveDurationSec(info: DownloadInfo): Long {
         return try {
-            BilibiliRepository().getVideoInfo(info.bvid).getOrNull()
+            repository.getVideoInfo(info.bvid).getOrNull()
                 ?.pages?.find { it.cid == info.cid }?.duration ?: 0L
         } catch (e: Exception) {
             Log.w(TAG, "Danmaku duration resolve failed: ${info.id}", e)

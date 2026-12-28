@@ -534,8 +534,10 @@ interface BilibiliApi {
                 .build()
         }
 
-        fun create(): BilibiliApi {
-            return Retrofit.Builder()
+        fun create(): BilibiliApi = instance
+
+        private val instance by lazy {
+            Retrofit.Builder()
                 .baseUrl(BASE_URL)
                 .client(httpClient)
                 .addConverterFactory(
