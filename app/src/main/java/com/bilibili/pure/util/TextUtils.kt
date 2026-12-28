@@ -46,7 +46,8 @@ fun formatDuration(raw: String): String {
     if (parts.size == 2) {
         val minutes = parts[0].toIntOrNull() ?: return raw
         val seconds = parts[1].toIntOrNull() ?: return raw
-        return "$minutes:${seconds.toString().padStart(2, '0')}"
+        if (minutes < 0 || seconds !in 0..59) return raw
+        return formatDuration(minutes * 60L + seconds)
     }
     return raw
 }
