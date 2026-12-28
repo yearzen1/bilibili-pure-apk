@@ -1,5 +1,7 @@
 package com.bilibili.pure.data.local
 
+import com.bilibili.pure.domain.port.FabPosition
+
 import android.content.Context
 import com.bilibili.pure.domain.port.SettingsPort
 import com.bilibili.pure.domain.port.DoubleTapMode
@@ -16,6 +18,7 @@ class AppSettings(context: Context) : SettingsPort {
         const val KEY_WIFI_ONLY_DOWNLOAD = "wifi_only_download"
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_LEFT_HANDED_FAB = "left_handed_fab"
+        const val KEY_CENTERED_FAB = "centered_fab"
         const val KEY_DOUBLE_TAP_MODE = "double_tap_mode"
         const val KEY_UPDATE_PROMPTED_TAG = "update_prompted_tag"
         const val KEY_KEEP_SCREEN_ON = "keep_screen_on_while_playing"
@@ -43,13 +46,21 @@ class AppSettings(context: Context) : SettingsPort {
             prefs.edit().putString(KEY_DOUBLE_TAP_MODE, value.name).apply()
         }
 
-    private var leftHandedFabState by mutableStateOf(prefs.getBoolean(KEY_LEFT_HANDED_FAB, false))
+    private var fabState by mutableStateOf(
+        FabPosition(
+            leftHanded = prefs.getBoolean(KEY_LEFT_HANDED_FAB, false),
+            centered = prefs.getBoolean(KEY_CENTERED_FAB, false)
+        )
+    )
 
-    override var leftHandedFab: Boolean
-        get() = leftHandedFabState
+    override var fabPosition: FabPosition
+        get() = fabState
         set(value) {
-            leftHandedFabState = value
-            prefs.edit().putBoolean(KEY_LEFT_HANDED_FAB, value).apply()
+            fabState = value
+            prefs.edit()
+                .putBoolean(KEY_LEFT_HANDED_FAB, value.leftHanded)
+                .putBoolean(KEY_CENTERED_FAB, value.centered)
+                .apply()
         }
 
     private var keepScreenOnState by mutableStateOf(false)

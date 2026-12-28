@@ -20,8 +20,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
-internal fun fabAlignment(leftHanded: Boolean): Alignment =
-    if (leftHanded) AbsoluteAlignment.BottomLeft else AbsoluteAlignment.BottomRight
+internal fun fabAlignment(leftHanded: Boolean, centered: Boolean = false): Alignment = when {
+    centered && leftHanded -> AbsoluteAlignment.CenterLeft
+    centered -> AbsoluteAlignment.CenterRight
+    leftHanded -> AbsoluteAlignment.BottomLeft
+    else -> AbsoluteAlignment.BottomRight
+}
+
+@Composable
+internal fun currentFabAlignment(): Alignment {
+    val position = LocalSettings.current.fabPosition
+    return fabAlignment(position.leftHanded, position.centered)
+}
 
 internal fun shouldShowScrollToTop(firstVisibleIndex: Int, threshold: Int = 2): Boolean =
     firstVisibleIndex > threshold
@@ -56,7 +66,7 @@ private fun BoxScope.ScrollButton(
         FloatingActionButton(
             onClick = { scope.launch { scroll() } },
             modifier = modifier
-                .align(fabAlignment(LocalSettings.current.leftHandedFab))
+                .align(currentFabAlignment())
                 .padding(16.dp),
             containerColor = MaterialTheme.colorScheme.primaryContainer
         ) {

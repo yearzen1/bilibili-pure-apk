@@ -1,5 +1,7 @@
 package com.bilibili.pure.ui.settings
 
+import com.bilibili.pure.domain.port.FabPosition
+
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -78,7 +80,12 @@ fun SettingsScreen(onBack: () -> Unit = {}, recent: List<RecentVideo> = emptyLis
     val themeMode = settings.themeMode
     var themeDialogVisible by remember { mutableStateOf(false) }
     var fabDialogVisible by rememberSaveable { mutableStateOf(false) }
-    val fabPositions = mapOf(false to "右手模式（右下角）", true to "左手模式（左下角）")
+    val fabPositions = mapOf(
+        FabPosition(leftHanded = false, centered = false) to "右下角",
+        FabPosition(leftHanded = false, centered = true) to "右侧居中",
+        FabPosition(leftHanded = true, centered = false) to "左下角",
+        FabPosition(leftHanded = true, centered = true) to "左侧居中"
+    )
     var themeSelected by remember { mutableStateOf(themeMode) }
 
 
@@ -113,7 +120,7 @@ fun SettingsScreen(onBack: () -> Unit = {}, recent: List<RecentVideo> = emptyLis
                         themeSelected = themeMode
                         themeDialogVisible = true
                     }
-                    SettingsRow("悬浮按钮位置", fabPositions.getValue(settings.leftHandedFab)) {
+                    SettingsRow("悬浮按钮位置", fabPositions.getValue(settings.fabPosition)) {
                         fabDialogVisible = true
                     }
                     SectionTitle("播放与下载")
@@ -148,13 +155,13 @@ fun SettingsScreen(onBack: () -> Unit = {}, recent: List<RecentVideo> = emptyLis
             onDismissRequest = { fabDialogVisible = false },
             title = { Text("悬浮按钮位置") },
             text = {
-                Column(Modifier.selectableGroup()) {
-                    fabPositions.forEach { (left, label) ->
-                        val selected = settings.leftHandedFab == left
+                Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
+                    fabPositions.forEach { (position, label) ->
+                        val selected = settings.fabPosition == position
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 52.dp)
                                 .selectable(selected, role = Role.RadioButton) {
-                                    settings.leftHandedFab = left
+                                    settings.fabPosition = position
                                     fabDialogVisible = false
                                 },
                             verticalAlignment = Alignment.CenterVertically

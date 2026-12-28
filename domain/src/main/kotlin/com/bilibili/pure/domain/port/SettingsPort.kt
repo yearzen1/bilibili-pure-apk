@@ -4,6 +4,8 @@ import kotlinx.coroutines.flow.SharedFlow
 
 enum class DoubleTapMode { ZONES, PLAY_PAUSE, SEEK }
 
+data class FabPosition(val leftHanded: Boolean, val centered: Boolean)
+
 interface SettingsPort {
     companion object {
         const val MIN_DANMAKU_TEXT_SCALE = 0.6f
@@ -17,7 +19,7 @@ interface SettingsPort {
     var danmakuHintShown: Boolean
     var keepScreenOnWhilePlaying: Boolean
     var themeMode: Int
-    var leftHandedFab: Boolean
+    var fabPosition: FabPosition
     var doubleTapMode: DoubleTapMode
     var wifiOnlyPlayback: Boolean
     var wifiOnlyDownload: Boolean
