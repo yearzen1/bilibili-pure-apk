@@ -1,5 +1,7 @@
 package com.bilibili.pure.ui.detail
 
+import com.bilibili.pure.ui.common.LocalViewModels
+
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,9 +34,9 @@ import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
-import com.bilibili.pure.data.model.FavFolder
-import com.bilibili.pure.data.model.UgcSeason
-import com.bilibili.pure.data.model.SeasonArchiveItem
+import com.bilibili.pure.domain.model.FavFolder
+import com.bilibili.pure.domain.model.UgcSeason
+import com.bilibili.pure.domain.model.SeasonArchiveItem
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -50,8 +52,8 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Size
-import com.bilibili.pure.data.model.VideoInfo
-import com.bilibili.pure.data.model.VideoPage
+import com.bilibili.pure.domain.model.VideoInfo
+import com.bilibili.pure.domain.model.VideoPage
 import com.bilibili.pure.ui.common.CreateFolderDialog
 import com.bilibili.pure.ui.common.DismissSelectionCard
 import com.bilibili.pure.ui.common.DismissSelectionClickable
@@ -82,9 +84,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
-import com.bilibili.pure.data.local.AppSettings
-import com.bilibili.pure.data.model.QualityOption
-import com.bilibili.pure.data.model.PlayUrlInfo
+import com.bilibili.pure.ui.common.LocalSettings
+import com.bilibili.pure.ui.common.LocalWifi
+import com.bilibili.pure.domain.model.QualityOption
+import com.bilibili.pure.domain.model.PlayUrlInfo
 import kotlinx.coroutines.launch
 
 private fun fullResPic(url: String): String = fixPic(url).substringBefore("@")
@@ -106,14 +109,16 @@ private fun formatTimestamp(unixSeconds: Long): String {
 fun DetailScreen(
     bvid: String,
     onBack: () -> Unit,
-    onPlay: (bvid: String) -> Unit,
+    onPlay: (bvid: String, mobileApproved: Boolean) -> Unit,
     onUploaderClick: (mid: Long) -> Unit = {},
     onUserClick: (mid: Long) -> Unit = {},
     onCollectionVideoClick: (bvid: String) -> Unit = {},
     onOpenNote: (cvid: String) -> Unit = {},
-    viewModel: DetailViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    viewModel: DetailViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = LocalViewModels.current)
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val settings = LocalSettings.current
+    val wifi = LocalWifi.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showQualityDialog by remember { mutableStateOf(false) }
@@ -159,7 +164,7 @@ fun DetailScreen(
             Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
         // 选择画质期间网络可能已切换，授权仅用于本次提交。
-        if (AppSettings.wifiOnlyDownload && !AppSettings.isWifiConnected(context)) {
+        if (settings.wifiOnlyDownload && !wifi.isConnected()) {
             pendingMobileDownload = submit
         } else submit()
     }
@@ -188,10 +193,10 @@ fun DetailScreen(
             error = uiState.error,
             comments = uiState.comments,
             onPlay = {
-                if (AppSettings.wifiOnlyPlayback && !AppSettings.isWifiConnected(context)) {
+                if (settings.wifiOnlyPlayback && !wifi.isConnected()) {
                     confirmMobilePlay = true
                 } else {
-                    onPlay(bvid)
+                    onPlay(bvid, false)
                 }
             },
             onUploaderClick = onUploaderClick,
@@ -201,10 +206,10 @@ fun DetailScreen(
             replyThreads = uiState.replyThreads,
             expandedReplies = uiState.expandedReplies,
             onToggleReplies = { rpid -> uiState.videoInfo?.let { viewModel.toggleReplies(it.aid, rpid) } },
-            loadingMore = uiState.loadingMore,
-            commentPageFailed = uiState.commentPageFailed,
-            hasMoreComments = uiState.hasMoreComments,
-            onLoadMoreComments = { uiState.videoInfo?.let { viewModel.loadMoreComments(it.aid) } },
+            loadingMore = uiState.commentPage.loading,
+            commentPageFailed = uiState.commentPage.retryRequired,
+            hasMoreComments = uiState.commentPage.hasMore,
+            onLoadMoreComments = { manual -> uiState.videoInfo?.let { viewModel.loadMoreComments(it.aid, manual) } },
             pinnedComments = uiState.pinnedComments,
             commentSortMode = uiState.commentSortMode,
             loadingComments = uiState.loadingComments,
@@ -296,7 +301,7 @@ fun DetailScreen(
             confirmButton = {
                 TextButton(onClick = {
                     confirmMobilePlay = false
-                    onPlay(bvid)
+                    onPlay(bvid, true)
                 }) {
                     Text("继续")
                 }
@@ -638,7 +643,7 @@ private fun DetailContent(
     videoInfo: VideoInfo?,
     isLoading: Boolean = false,
     error: String? = null,
-    comments: List<com.bilibili.pure.data.model.CommentItem>?,
+    comments: List<com.bilibili.pure.domain.model.CommentItem>?,
     onPlay: () -> Unit,
     onUploaderClick: (mid: Long) -> Unit = {},
     onUserClick: (mid: Long) -> Unit = {},
@@ -650,8 +655,8 @@ private fun DetailContent(
     loadingMore: Boolean = false,
     commentPageFailed: Boolean = false,
     hasMoreComments: Boolean = true,
-    onLoadMoreComments: () -> Unit = {},
-    pinnedComments: List<com.bilibili.pure.data.model.CommentItem> = emptyList(),
+    onLoadMoreComments: (manual: Boolean) -> Unit = {},
+    pinnedComments: List<com.bilibili.pure.domain.model.CommentItem> = emptyList(),
     commentSortMode: Int = 3,
     loadingComments: Boolean = false,
     onSortComments: (Int) -> Unit = {},
@@ -670,7 +675,7 @@ private fun DetailContent(
     onDownload: () -> Unit = {},
     ugcSeason: UgcSeason? = null,
     collectionEpisodes: List<SeasonArchiveItem> = emptyList(),
-    collectionMeta: com.bilibili.pure.data.model.SeasonMeta? = null,
+    collectionMeta: com.bilibili.pure.domain.model.SeasonMeta? = null,
     collectionHasMore: Boolean = true,
     collectionLoadingMore: Boolean = false,
     collectionSortDesc: Boolean = true,
@@ -694,9 +699,7 @@ private fun DetailContent(
     LaunchedEffect(commentPageFailed, nearBottom, hasMoreComments, loadingMore, comments) {
         if (!commentPageFailed && nearBottom && hasMoreComments && !loadingMore && comments != null) {
             delay(500)
-            if (hasMoreComments && !loadingMore) {
-                onLoadMoreComments()
-            }
+            onLoadMoreComments(false)
         }
     }
 
@@ -1131,8 +1134,8 @@ private fun DetailContent(
                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         when {
                             loadingMore -> CircularProgressIndicator(Modifier.size(24.dp))
-                            hasMoreComments -> TextButton(onClick = onLoadMoreComments) {
-                                Text("加载更多评论", style = MaterialTheme.typography.bodySmall)
+                            hasMoreComments -> TextButton(onClick = { onLoadMoreComments(true) }) {
+                                Text(if (commentPageFailed) "加载失败，点击重试" else "加载更多评论", style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }
@@ -1189,7 +1192,7 @@ private fun DetailContent(
 
 @Composable
 private fun CommentCard(
-    comment: com.bilibili.pure.data.model.CommentItem,
+    comment: com.bilibili.pure.domain.model.CommentItem,
     thread: ReplyThread?,
     isExpanded: Boolean,
     isPinned: Boolean = false,
@@ -1319,7 +1322,7 @@ private fun CommentCard(
 
 @Composable
 private fun ReplyRow(
-    reply: com.bilibili.pure.data.model.CommentItem,
+    reply: com.bilibili.pure.domain.model.CommentItem,
     onUserClick: (mid: Long) -> Unit = {},
     onOpenNote: (cvid: String) -> Unit = {},
     isLiked: Boolean = false,
@@ -1422,7 +1425,7 @@ private fun CommentLikeButton(
 }
 
 @Composable
-private fun CommentPicturesRow(pictures: List<com.bilibili.pure.data.model.CommentPicture>) {
+private fun CommentPicturesRow(pictures: List<com.bilibili.pure.domain.model.CommentPicture>) {
     var showViewer by remember { mutableStateOf(false) }
     var initialIndex by remember { mutableStateOf(0) }
 
@@ -1463,7 +1466,7 @@ private fun CommentPicturesRow(pictures: List<com.bilibili.pure.data.model.Comme
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CommentImageViewer(
-    pictures: List<com.bilibili.pure.data.model.CommentPicture>,
+    pictures: List<com.bilibili.pure.domain.model.CommentPicture>,
     initialIndex: Int,
     onClose: () -> Unit
 ) {
@@ -1475,6 +1478,7 @@ private fun CommentImageViewer(
         )
     ) {
         val context = LocalContext.current
+        val images = com.bilibili.pure.ui.common.LocalCommentImages.current
         val scope = rememberCoroutineScope()
         var showActions by remember { mutableStateOf(false) }
         var currentScale by remember { mutableStateOf(1f) }
@@ -1488,7 +1492,7 @@ private fun CommentImageViewer(
         ) { granted ->
             if (granted) {
                 scope.launch {
-                    CommentImageActions.saveToGallery(context, fullResPic(pictures[pagerState.currentPage].imgSrc))
+                    images.saveToGallery(context, fullResPic(pictures[pagerState.currentPage].imgSrc))
                 }
             } else {
                 Toast.makeText(context, "需要存储权限才能保存图片", Toast.LENGTH_SHORT).show()
@@ -1535,11 +1539,11 @@ private fun CommentImageViewer(
                                 val url = fullResPic(pictures[pagerState.currentPage].imgSrc)
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                                     scope.launch {
-                                        CommentImageActions.saveToGallery(context, url)
+                                        images.saveToGallery(context, url)
                                     }
                                 } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
                                     scope.launch {
-                                        CommentImageActions.saveToGallery(context, url)
+                                        images.saveToGallery(context, url)
                                     }
                                 } else {
                                     savePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
@@ -1552,7 +1556,7 @@ private fun CommentImageViewer(
                             onClick = {
                                 showActions = false
                                 scope.launch {
-                                    CommentImageActions.copyToClipboard(context, fullResPic(pictures[pagerState.currentPage].imgSrc))
+                                    images.copyToClipboard(context, fullResPic(pictures[pagerState.currentPage].imgSrc))
                                 }
                             }
                         )

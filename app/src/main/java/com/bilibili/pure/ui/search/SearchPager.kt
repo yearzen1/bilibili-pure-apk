@@ -1,6 +1,6 @@
 package com.bilibili.pure.ui.search
 
-import com.bilibili.pure.data.model.SearchVideoItem
+import com.bilibili.pure.domain.port.SearchPort
 import com.bilibili.pure.ui.common.QueryRunner
 import com.bilibili.pure.util.cleanHtmlText
 import com.bilibili.pure.util.formatDuration
@@ -8,13 +8,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 
-fun interface VideoSearch {
-    suspend fun search(keyword: String, page: Int, order: String): Result<Pair<List<SearchVideoItem>, Int>>
-}
-
 internal class SearchPager(
     scope: CoroutineScope,
-    private val source: VideoSearch,
+    private val source: SearchPort,
     private val state: MutableStateFlow<SearchUiState>,
     private val recordQuery: (String) -> List<String>,
     private val debounceMillis: Long = 500L

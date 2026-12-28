@@ -22,8 +22,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
-import com.bilibili.pure.data.local.AppSettings
-import com.bilibili.pure.data.model.DanmakuItem
+import com.bilibili.pure.ui.common.LocalSettings
+import com.bilibili.pure.domain.model.DanmakuItem
 import com.bilibili.pure.ui.player.danmaku.DanmakuLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -45,14 +45,15 @@ fun DanmakuOverlay(
     onRequestSegment: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (!AppSettings.danmakuEnabled) return
+    val settings = LocalSettings.current
+    if (!settings.danmakuEnabled) return
 
     val density = LocalDensity.current
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     val positionMs = remember { mutableLongStateOf(0L) }
     val gapPx = with(density) { 12.dp.toPx() }
-    val areaRatio = AppSettings.danmakuAreaRatio
-    val opacity = AppSettings.danmakuOpacity
+    val areaRatio = settings.danmakuAreaRatio
+    val opacity = settings.danmakuOpacity
     val content = remember(canvasSize, videoAspectRatio) {
         DanmakuLayout.contentBox(
             containerWidthPx = canvasSize.width.toFloat(),
@@ -60,8 +61,8 @@ fun DanmakuOverlay(
             videoAspectRatio = videoAspectRatio
         )
     }
-    val baseTextPx = remember(content.heightPx, AppSettings.danmakuTextScale) {
-        PlayerVideoTextSize.danmakuBasePx(content.heightPx) * AppSettings.danmakuTextScale
+    val baseTextPx = remember(content.heightPx, settings.danmakuTextScale) {
+        PlayerVideoTextSize.danmakuBasePx(content.heightPx) * settings.danmakuTextScale
     }
 
     // 轨道分配与文本测量是纯 CPU 计算（几千条 measureText），放到后台线程，
@@ -135,14 +136,14 @@ fun DanmakuOverlay(
             .fillMaxSize()
             .onSizeChanged { canvasSize = it }
     ) {
-        if (!AppSettings.danmakuEnabled) return@Canvas
+        if (!settings.danmakuEnabled) return@Canvas
         if (content.widthPx <= 1f || content.heightPx <= 1f) return@Canvas
         val segment = plan[DanmakuLayout.segmentIndex(positionMs.longValue)] ?: return@Canvas
         val width = content.widthPx
         val height = content.heightPx
         val left = (size.width - width) / 2f
         val top = (size.height - height) / 2f
-        val areaHeight = (height * AppSettings.danmakuAreaRatio).coerceAtLeast(1f)
+        val areaHeight = (height * areaRatio).coerceAtLeast(1f)
         val laneHeight = (baseTextPx * 1.6f).coerceAtLeast(1f)
         val now = positionMs.longValue
 

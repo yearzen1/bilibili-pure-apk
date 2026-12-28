@@ -1,9 +1,9 @@
 package com.bilibili.pure.ui.downloads
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
-import com.bilibili.pure.data.download.DownloadManager
-import com.bilibili.pure.data.model.DownloadInfo
+import androidx.lifecycle.ViewModel
+import com.bilibili.pure.domain.download.DownloadPort
+import com.bilibili.pure.domain.download.DownloadStart
+import com.bilibili.pure.domain.model.DownloadInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,29 +36,19 @@ internal fun filterDownloadItems(items: List<DownloadListItem>, query: String): 
 private fun matchesDownload(download: DownloadInfo, query: String): Boolean =
     download.title.lowercase().contains(query) || download.part.lowercase().contains(query)
 
-class DownloadsViewModel(application: Application) : AndroidViewModel(application) {
-
-    private val downloadManager = DownloadManager.getInstance(application)
-
+class DownloadsViewModel(private val downloads: DownloadPort) : ViewModel() {
     private val _items = MutableStateFlow<List<DownloadListItem>>(emptyList())
     val items: StateFlow<List<DownloadListItem>> = _items.asStateFlow()
 
-    private val callback: () -> Unit = { load() }
-
-    init {
-        downloadManager.onDownloadsChanged = callback
-    }
+    private val unsubscribe = downloads.observeChanges(::load)
 
     override fun onCleared() {
+        unsubscribe()
         super.onCleared()
-        if (downloadManager.onDownloadsChanged === callback) {
-            downloadManager.onDownloadsChanged = null
-        }
     }
 
     fun load() {
-        val downloads = downloadManager.getDownloads()
-        val grouped = downloads.groupBy { it.bvid }
+        val grouped = downloads.getDownloads().groupBy { it.bvid }
         val items = mutableListOf<DownloadListItem>()
 
         for ((bvid, group) in grouped) {
@@ -83,27 +73,24 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun deleteDownload(download: DownloadInfo) {
-        downloadManager.deleteDownload(download.id)
-        load()
+        downloads.deleteDownload(download.id)
     }
 
     fun deleteGroup(group: DownloadGroup) {
-        group.downloads.forEach { downloadManager.deleteDownload(it.id) }
-        load()
+        group.downloads.forEach { downloads.deleteDownload(it.id) }
     }
 
     fun pauseDownload(download: DownloadInfo) {
-        downloadManager.pauseDownload(download.id)
-        load()
+        downloads.pauseDownload(download.id)
     }
 
-    fun resumeDownload(download: DownloadInfo) {
-        downloadManager.resumeDownload(download.id)
-        load()
-    }
+    fun resumeDownload(download: DownloadInfo): String? =
+        when (downloads.resumeDownload(download.id)) {
+            DownloadStart.ServiceUnavailable -> DownloadStart.ServiceUnavailable.message
+            DownloadStart.Skipped, is DownloadStart.Queued -> null
+        }
 
     fun clearCompleted() {
-        downloadManager.clearCompleted()
-        load()
+        downloads.clearCompleted()
     }
 }

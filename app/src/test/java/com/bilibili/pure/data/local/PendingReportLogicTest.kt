@@ -1,6 +1,7 @@
 package com.bilibili.pure.data.local
 
 import kotlinx.coroutines.runBlocking
+import com.bilibili.pure.domain.progress.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -58,15 +59,15 @@ class PendingReportLogicTest {
     @Test
     fun serialize_deserialize_roundtrip() {
         val list = listOf(entry(1L, 2L, 100L, 10L), entry(3L, 4L, 250L, 20L))
-        val raw = PendingReportLogic.serialize(list)
-        assertEquals(list, PendingReportLogic.deserialize(raw))
+        val raw = ReportCodec.serialize(list)
+        assertEquals(list, ReportCodec.deserialize(raw))
     }
 
     @Test
     fun deserialize_null_and_garbage_return_empty() {
-        assertTrue(PendingReportLogic.deserialize(null).isEmpty())
-        assertTrue(PendingReportLogic.deserialize("").isEmpty())
-        assertTrue(PendingReportLogic.deserialize("not|valid").isEmpty())
+        assertTrue(ReportCodec.deserialize(null).isEmpty())
+        assertTrue(ReportCodec.deserialize("").isEmpty())
+        assertTrue(ReportCodec.deserialize("not|valid").isEmpty())
     }
 
     @Test

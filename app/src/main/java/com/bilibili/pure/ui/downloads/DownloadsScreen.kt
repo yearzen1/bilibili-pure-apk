@@ -1,5 +1,8 @@
 package com.bilibili.pure.ui.downloads
 
+import android.widget.Toast
+import com.bilibili.pure.ui.common.LocalViewModels
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -24,8 +27,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.bilibili.pure.data.local.AppSettings
-import com.bilibili.pure.data.model.DownloadInfo
+import com.bilibili.pure.ui.common.LocalSettings
+import com.bilibili.pure.ui.common.LocalWifi
+import com.bilibili.pure.domain.model.DownloadInfo
 import com.bilibili.pure.ui.common.AppBarSearchActions
 import com.bilibili.pure.ui.common.AppBarSearchTitle
 import com.bilibili.pure.ui.common.DismissSelectionCard
@@ -39,9 +43,11 @@ fun DownloadsScreen(
     onBack: () -> Unit,
     onPlay: (bvid: String, cid: Long) -> Unit,
     onDetail: (bvid: String) -> Unit,
-    viewModel: DownloadsViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    viewModel: DownloadsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = LocalViewModels.current)
 ) {
     val items by viewModel.items.collectAsState()
+    val settings = LocalSettings.current
+    val wifi = LocalWifi.current
     val context = LocalContext.current
     val searchState = rememberAppBarSearchState()
     val listState = rememberLazyListState()
@@ -60,11 +66,15 @@ fun DownloadsScreen(
         searchState.exit()
     }
 
+    fun resume(download: DownloadInfo) {
+        viewModel.resumeDownload(download)?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+    }
+
     fun requestResume(download: DownloadInfo) {
-        if (AppSettings.wifiOnlyDownload && !AppSettings.isWifiConnected(context)) {
+        if (settings.wifiOnlyDownload && !wifi.isConnected()) {
             confirmResume = download
         } else {
-            viewModel.resumeDownload(download)
+            resume(download)
         }
     }
 
@@ -209,7 +219,7 @@ fun DownloadsScreen(
             confirmButton = {
                 TextButton(onClick = {
                     confirmResume = null
-                    viewModel.resumeDownload(dl)
+                    resume(dl)
                 }) {
                     Text("继续")
                 }
@@ -648,5 +658,5 @@ private fun formatSpeed(bytesPerSecond: Long): String {
 private fun remainingText(download: DownloadInfo): String? {
     if (download.speed <= 0 || download.totalSize <= download.fileSize) return null
     val seconds = (download.totalSize - download.fileSize) / download.speed
-    return com.bilibili.pure.data.download.DownloadNotificationHelper.formatRemaining(seconds)
+    return com.bilibili.pure.domain.download.formatRemaining(seconds)
 }

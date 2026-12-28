@@ -1,8 +1,8 @@
 package com.bilibili.pure.ui.update
 
-import com.bilibili.pure.data.update.UpdateDownloaderApi
-import com.bilibili.pure.data.update.UpdateInfo
-import com.bilibili.pure.data.update.UpdateSource
+import com.bilibili.pure.domain.update.UpdateDownloaderApi
+import com.bilibili.pure.domain.update.UpdateInfo
+import com.bilibili.pure.domain.update.UpdateSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
@@ -76,7 +76,7 @@ class UpdateFlowStateTest {
     @Test fun newDownloadMustPassTheSameChecksAsCachedApk() {
         val downloader = FakeDownloader()
         val state = UpdateFlowState(CoroutineScope(Dispatchers.Unconfined), downloader,
-            source = FakeSource(Result.success(info), true))
+            source = FakeSource(Result.success(info), true), promptedTagProvider = { "" }, promptedTagWriter = {})
         state.startDownload(info)
         assertEquals(0, downloader.installAttempts)
         assertEquals(UpdateUiState.Error("更新包校验失败，请重新下载"), state.state.value)
@@ -84,6 +84,18 @@ class UpdateFlowStateTest {
         state.startDownload(info)
         assertEquals(1, downloader.installAttempts)
         assertEquals(UpdateUiState.Error("无法打开安装程序"), state.state.value)
+    }
+
+    @Test fun cachedFileIsRecheckedAtConfirmationTime() {
+        val downloader = FakeDownloader().apply { existing = File("cached.apk") }
+        val state = UpdateFlowState(CoroutineScope(Dispatchers.Unconfined), downloader,
+            FakeSource(Result.success(info), true), { "" }, {})
+        state.startDownload(info)
+        val ready = state.state.value as UpdateUiState.LocalReady
+        downloader.existing = null
+        state.installOrAskPermission(ready.file)
+        assertEquals(0, downloader.installAttempts)
+        assertEquals(UpdateUiState.Error("更新包校验失败，请重新下载"), state.state.value)
     }
 
     // --- CheckMode.Auto (startup) ---

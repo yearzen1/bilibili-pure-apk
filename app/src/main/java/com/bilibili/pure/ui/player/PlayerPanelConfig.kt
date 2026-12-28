@@ -1,6 +1,6 @@
 package com.bilibili.pure.ui.player
 
-import com.bilibili.pure.data.local.AppSettings
+import com.bilibili.pure.domain.port.SettingsPort
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -37,7 +37,7 @@ object PlayerPanelConfig {
     }
 
     fun clampDanmakuTextScale(value: Float): Float =
-        value.coerceIn(AppSettings.MIN_DANMAKU_TEXT_SCALE, AppSettings.MAX_DANMAKU_TEXT_SCALE)
+        value.coerceIn(SettingsPort.MIN_DANMAKU_TEXT_SCALE, SettingsPort.MAX_DANMAKU_TEXT_SCALE)
 
     fun formatDanmakuTextScale(value: Float): String =
         "${(value * 100f).roundToInt()}%"

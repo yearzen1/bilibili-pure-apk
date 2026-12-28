@@ -1,6 +1,6 @@
 package com.bilibili.pure.ui.favorites
 
-import com.bilibili.pure.data.model.FavFolder
+import com.bilibili.pure.domain.model.FavFolder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

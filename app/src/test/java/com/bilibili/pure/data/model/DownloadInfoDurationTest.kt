@@ -1,5 +1,7 @@
 package com.bilibili.pure.data.model
 
+import com.bilibili.pure.domain.model.DownloadInfo
+
 import com.google.gson.Gson
 import org.junit.Assert.assertEquals
 import org.junit.Test

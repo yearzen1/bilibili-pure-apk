@@ -1,5 +1,7 @@
 package com.bilibili.pure.ui.history
 
+import com.bilibili.pure.ui.common.LocalViewModels
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -23,7 +25,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.bilibili.pure.data.model.HistoryItem
+import com.bilibili.pure.domain.model.HistoryItem
 import com.bilibili.pure.ui.common.DismissSelectionCard
 import com.bilibili.pure.util.fixPic
 import com.bilibili.pure.util.formatDuration
@@ -37,7 +39,7 @@ import java.util.Locale
 fun HistoryScreen(
     onBack: () -> Unit,
     onVideoClick: (bvid: String) -> Unit,
-    viewModel: HistoryViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    viewModel: HistoryViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = LocalViewModels.current)
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val listState = rememberLazyListState()

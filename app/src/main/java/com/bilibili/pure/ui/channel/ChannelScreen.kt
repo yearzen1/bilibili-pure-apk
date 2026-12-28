@@ -1,5 +1,7 @@
 package com.bilibili.pure.ui.channel
 
+import com.bilibili.pure.ui.common.LocalViewModels
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,10 +32,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.bilibili.pure.data.model.SeasonArchiveItem
-import com.bilibili.pure.data.model.SeasonSummary
-import com.bilibili.pure.data.model.SpaceAccInfo
-import com.bilibili.pure.data.model.UserVideoItem
+import com.bilibili.pure.domain.model.SeasonArchiveItem
+import com.bilibili.pure.domain.model.SeasonSummary
+import com.bilibili.pure.domain.model.SpaceAccInfo
+import com.bilibili.pure.domain.model.UserVideoItem
 import com.bilibili.pure.ui.common.ScrollToTopFab
 import com.bilibili.pure.ui.detail.FollowAction
 import com.bilibili.pure.ui.detail.followActionForClick
@@ -52,7 +54,7 @@ fun ChannelScreen(
     mid: Long,
     onBack: () -> Unit,
     onVideoClick: (bvid: String) -> Unit,
-    viewModel: ChannelViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    viewModel: ChannelViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = LocalViewModels.current)
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var isSearching by remember { mutableStateOf(false) }

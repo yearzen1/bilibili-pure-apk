@@ -1,5 +1,7 @@
 package com.bilibili.pure.data.update
 
+import com.bilibili.pure.domain.update.UpdateInfo
+import com.bilibili.pure.domain.update.UpdateSource
 import android.util.Log
 import com.bilibili.pure.BuildConfig
 import com.google.gson.Gson
@@ -9,13 +11,6 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
-
-data class UpdateInfo(
-    val tagName: String,
-    val apkUrl: String,
-    val apkSize: Long,
-    val releaseNotes: String
-)
 
 class UpdateChecker : UpdateSource {
 

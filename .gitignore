@@ -9,6 +9,7 @@
 .cxx
 local.properties
 app/build/
+domain/build/
 /apk/
 /android-sdk/
 AGENTS.md

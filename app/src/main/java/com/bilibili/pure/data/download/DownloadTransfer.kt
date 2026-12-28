@@ -33,7 +33,7 @@ internal data class TransferPlan(val offset: Long, val total: Long) {
             val total = parts[3].toLongOrNull()
             if (start != requested || total == null || total <= requested || end != total - 1 ||
                 (length >= 0 && length != total - requested) ||
-                (requested > 0 && previousTotal > 0 && total != previousTotal)
+                (previousTotal > 0 && total != previousTotal)
             ) {
                 throw IOException("Content-Range does not match requested video bytes")
             }

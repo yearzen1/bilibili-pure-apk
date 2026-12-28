@@ -1,6 +1,8 @@
 package com.bilibili.pure.data.local
 
 import android.content.SharedPreferences
+import com.bilibili.pure.domain.progress.PendingReportEntry
+import com.bilibili.pure.domain.progress.PendingReportLogic
 
 /**
  * SharedPreferences-backed store for progress reports that failed to reach
@@ -14,10 +16,10 @@ class PendingReportManager(private val prefs: SharedPreferences) {
     }
 
     private fun load(): List<PendingReportEntry> =
-        PendingReportLogic.deserialize(prefs.getString(KEY, null))
+        ReportCodec.deserialize(prefs.getString(KEY, null))
 
     private fun store(entries: List<PendingReportEntry>) {
-        prefs.edit().putString(KEY, PendingReportLogic.serialize(entries)).apply()
+        prefs.edit().putString(KEY, ReportCodec.serialize(entries)).apply()
     }
 
     fun add(aid: Long, cid: Long, progress: Long) {

@@ -32,11 +32,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.bilibili.pure.data.local.AppSettings
-import com.bilibili.pure.data.update.UpdateChecker
-import com.bilibili.pure.data.update.UpdateDownloaderApi
-import com.bilibili.pure.data.update.UpdateInfo
-import com.bilibili.pure.data.update.UpdateSource
+import com.bilibili.pure.BuildConfig
+import com.bilibili.pure.domain.update.UpdateDownloaderApi
+import com.bilibili.pure.domain.update.UpdateInfo
+import com.bilibili.pure.domain.update.UpdateSource
 import dev.jeziellago.compose.markdowntext.MarkdownText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -83,9 +82,9 @@ private fun formatMb(bytes: Long): String = String.format("%.1f MB", bytes / 102
 class UpdateFlowState(
     private val scope: CoroutineScope,
     private val downloader: UpdateDownloaderApi,
-    private val source: UpdateSource = UpdateChecker(),
-    private val promptedTagProvider: () -> String = { AppSettings.updatePromptedTag },
-    private val promptedTagWriter: (String) -> Unit = { AppSettings.updatePromptedTag = it }
+    private val source: UpdateSource,
+    private val promptedTagProvider: () -> String,
+    private val promptedTagWriter: (String) -> Unit
 ) {
     private val _state = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val state: StateFlow<UpdateUiState> = _state.asStateFlow()
@@ -133,6 +132,15 @@ class UpdateFlowState(
     }
 
     fun installOrAskPermission(file: File) {
+        val ready = _state.value as? UpdateUiState.LocalReady ?: return
+        if (ready.file == file) installVerified(ready.info, file)
+    }
+
+    private fun installVerified(info: UpdateInfo, file: File) {
+        if (downloader.findExisting(info.tagName, info.apkSize) != file) {
+            _state.value = UpdateUiState.Error("更新包校验失败，请重新下载")
+            return
+        }
         _state.value = UpdateUiState.Idle
         if (downloader.hasInstallPermission()) {
             if (!downloader.install(file)) _state.value = UpdateUiState.Error("无法打开安装程序")
@@ -182,12 +190,7 @@ class UpdateFlowState(
                     }
                 }
             ).onSuccess { file ->
-                val verified = downloader.findExisting(info.tagName, info.apkSize)
-                if (verified == null || verified != file) {
-                    _state.value = UpdateUiState.Error("更新包校验失败，请重新下载")
-                } else {
-                    installOrAskPermission(verified)
-                }
+                installVerified(info, file)
             }.onFailure { e ->
                 if (e is CancellationException) {
                     _state.value = UpdateUiState.Idle
@@ -250,7 +253,7 @@ fun UpdateDialogs(state: UpdateFlowState) {
         UpdateUiState.Latest -> AlertDialog(
             onDismissRequest = { state.dismiss() },
             title = { Text("检查更新") },
-            text = { Text("已是最新版本 v${UpdateChecker.CURRENT_VERSION}") },
+            text = { Text("已是最新版本 v${BuildConfig.VERSION_NAME}") },
             confirmButton = {
                 TextButton(onClick = { state.dismiss() }) { Text("知道了") }
             }
@@ -279,7 +282,7 @@ fun UpdateDialogs(state: UpdateFlowState) {
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "当前版本 v${UpdateChecker.CURRENT_VERSION}",
+                            text = "当前版本 v${BuildConfig.VERSION_NAME}",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 24.dp)

@@ -1,5 +1,7 @@
 package com.bilibili.pure.ui.search
 
+import com.bilibili.pure.ui.common.LocalViewModels
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,7 +32,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.bilibili.pure.data.model.SearchVideoItem
+import com.bilibili.pure.domain.model.SearchVideoItem
 import com.bilibili.pure.ui.common.DismissSelectionCard
 import com.bilibili.pure.ui.common.VideoCard
 import com.bilibili.pure.ui.common.VideoCardSpec
@@ -41,7 +43,7 @@ import kotlin.math.abs
 @Composable
 fun SearchScreen(
     onVideoClick: (bvid: String) -> Unit,
-    viewModel: SearchViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    viewModel: SearchViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = LocalViewModels.current)
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val listState = rememberLazyListState()

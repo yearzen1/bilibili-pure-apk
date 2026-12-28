@@ -1,11 +1,12 @@
 package com.bilibili.pure.ui.player
 
-import com.bilibili.pure.data.model.DashData
-import com.bilibili.pure.data.model.DashStream
-import com.bilibili.pure.data.model.PlayUrlInfo
-import com.bilibili.pure.data.model.QualityOption
-import com.bilibili.pure.data.model.SubtitleCue
-import com.bilibili.pure.data.model.VideoPage
+import com.bilibili.pure.domain.model.DashData
+import com.bilibili.pure.domain.model.DashStream
+import com.bilibili.pure.domain.model.PlayUrlInfo
+import com.bilibili.pure.domain.model.QualityOption
+import com.bilibili.pure.domain.model.SubtitleCue
+import com.bilibili.pure.domain.model.VideoPage
+import com.bilibili.pure.domain.player.*
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -83,6 +84,8 @@ class PlaybackSessionTest {
             dash = DashData(video = listOf(DashStream(id = 64, baseUrl = "url", height = 720)))
         )
         assertEquals(QualityOption(64, "720P"), VideoQualities(info).options.single())
+        val blank = info.copy(accept_quality = listOf(64), accept_description = listOf(" "))
+        assertEquals(QualityOption(64, "720P"), VideoQualities(blank).options.single())
         assertTrue(VideoQualities(info.copy(dash = null)).options.isEmpty())
     }
 

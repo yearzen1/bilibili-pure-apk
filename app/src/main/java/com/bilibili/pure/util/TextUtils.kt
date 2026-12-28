@@ -66,11 +66,7 @@ fun formatCount(count: Long): String = when {
     else -> count.toString()
 }
 
-fun fixPic(url: String): String = when {
-    url.startsWith("//") -> "https:$url"
-    url.startsWith("http://") -> "https:${url.removePrefix("http:")}"
-    else -> url
-}
+fun fixPic(url: String): String = com.bilibili.pure.domain.lists.fixPic(url)
 
 fun formatPubdate(seconds: Long): String {
     if (seconds <= 0) return ""

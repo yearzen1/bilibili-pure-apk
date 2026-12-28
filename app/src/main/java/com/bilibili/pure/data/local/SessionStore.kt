@@ -1,6 +1,8 @@
 package com.bilibili.pure.data.local
 
 import android.content.SharedPreferences
+import android.webkit.CookieManager
+import com.bilibili.pure.domain.port.SessionPort
 
 /** 每次登录产生新的对象身份，旧请求即便属于同一账号也不能提交到新会话。 */
 class LoginSession private constructor(val uid: String, val csrf: String, val cookies: String) {
@@ -12,7 +14,9 @@ class LoginSession private constructor(val uid: String, val csrf: String, val co
     }
 }
 
-class SessionStore(private val prefs: SharedPreferences) {
+class SessionStore(private val prefs: SharedPreferences) : SessionPort {
+    override val uid: String? get() = current?.uid
+
     @Volatile
     var current: LoginSession? = LoginSession.create(
         prefs.getString("sessdata", null), prefs.getString("bili_jct", null), prefs.getString("dede_userid", null)
@@ -20,7 +24,7 @@ class SessionStore(private val prefs: SharedPreferences) {
         private set
 
     @Synchronized
-    fun login(cookies: Map<String, String?>): Boolean {
+    override fun login(cookies: Map<String, String?>): Boolean {
         val token = cookies["SESSDATA"]
         val session = LoginSession.create(token, cookies["bili_jct"], cookies["DedeUserID"]) ?: return false
         val editor = prefs.edit()
@@ -34,9 +38,13 @@ class SessionStore(private val prefs: SharedPreferences) {
     }
 
     @Synchronized
-    fun logout() {
+    override fun logout() {
         current = null
         prefs.edit().remove("sessdata").remove("bili_jct").remove("dede_userid")
             .remove(PendingReportManager.KEY).apply()
+        CookieManager.getInstance().apply {
+            removeAllCookies(null)
+            flush()
+        }
     }
 }

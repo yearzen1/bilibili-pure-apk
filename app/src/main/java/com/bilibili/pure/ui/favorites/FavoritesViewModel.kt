@@ -3,12 +3,11 @@ package com.bilibili.pure.ui.favorites
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.bilibili.pure.BilibiliApp
-import com.bilibili.pure.data.api.BilibiliApi
-import com.bilibili.pure.data.fav.extractFolderCovers
-import com.bilibili.pure.data.model.FavFolder
-import com.bilibili.pure.data.model.FavResourceItem
-import com.bilibili.pure.data.repository.FavoriteRepository
+import com.bilibili.pure.domain.lists.extractFolderCovers
+import com.bilibili.pure.domain.model.FavFolder
+import com.bilibili.pure.domain.model.FavResourceItem
+import com.bilibili.pure.domain.port.FavoritePort
+import com.bilibili.pure.domain.port.SessionPort
 import com.bilibili.pure.ui.common.QueryRunner
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -84,15 +83,17 @@ internal fun toggleSelected(selected: Set<Long>, id: Long): Set<Long> =
 internal fun nextSelectAll(selected: Set<Long>, allIds: List<Long>): Set<Long> =
     if (selected.containsAll(allIds) && allIds.isNotEmpty()) emptySet() else allIds.toSet()
 
-class FavoritesViewModel : ViewModel() {
+class FavoritesViewModel(
+    private val repository: FavoritePort,
+    private val sessions: SessionPort
+) : ViewModel() {
 
-    private val repository = FavoriteRepository()
     private val resourcePages = QueryRunner(viewModelScope)
     private val _uiState = MutableStateFlow(FavoritesUiState())
     val uiState: StateFlow<FavoritesUiState> = _uiState.asStateFlow()
 
     fun loadFolders() {
-        val uid = BilibiliApi.parseSelfMid() ?: return
+        val uid = sessions.uid?.toLongOrNull() ?: return
         if (!shouldLoadFolders(_uiState.value.folders)) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoadingFolders = true, error = null)
@@ -105,7 +106,7 @@ class FavoritesViewModel : ViewModel() {
                     )
                 }
                 .onFailure { e ->
-                    Log.e(BilibiliApp.TAG, "loadFolders failed", e)
+                    Log.e("BiliPure", "loadFolders failed", e)
                     _uiState.value = _uiState.value.copy(
                         isLoadingFolders = false,
                         error = e.message ?: "加载收藏夹失败"
@@ -198,7 +199,7 @@ class FavoritesViewModel : ViewModel() {
                     )
                 }
                 .onFailure { e ->
-                    Log.e(BilibiliApp.TAG, "loadResources failed", e)
+                    Log.e("BiliPure", "loadResources failed", e)
                     _uiState.value = _uiState.value.copy(
                         isLoadingResources = false,
                         isLoadingMore = false,
@@ -237,10 +238,10 @@ class FavoritesViewModel : ViewModel() {
                         folders = folders,
                         folderCovers = extractFolderCovers(folders)
                     )
-                    Log.d(BilibiliApp.TAG, "favFolder created: id=$newId title=${title.trim()}")
+                    Log.d("BiliPure", "favFolder created: id=$newId title=${title.trim()}")
                 }
                 .onFailure { e ->
-                    Log.e(BilibiliApp.TAG, "createFavFolder failed", e)
+                    Log.e("BiliPure", "createFavFolder failed", e)
                     _uiState.value = _uiState.value.copy(
                         creatingFolder = false,
                         opError = e.message ?: "创建收藏夹失败"
@@ -273,7 +274,7 @@ class FavoritesViewModel : ViewModel() {
                     }
                 }
                 .onFailure { e ->
-                    Log.e(BilibiliApp.TAG, "startEditFolder load info failed", e)
+                    Log.e("BiliPure", "startEditFolder load info failed", e)
                     val s = _uiState.value
                     if (s.editTargetId == targetId && s.showEditFolder) {
                         _uiState.value = s.copy(
@@ -332,10 +333,10 @@ class FavoritesViewModel : ViewModel() {
                         folders = folders,
                         folderCovers = extractFolderCovers(folders)
                     )
-                    Log.d(BilibiliApp.TAG, "favFolder edited: id=$target title=$newTitle")
+                    Log.d("BiliPure", "favFolder edited: id=$target title=$newTitle")
                 }
                 .onFailure { e ->
-                    Log.e(BilibiliApp.TAG, "confirmEditFolder failed", e)
+                    Log.e("BiliPure", "confirmEditFolder failed", e)
                     _uiState.value = _uiState.value.copy(
                         editingFolder = false,
                         opError = e.message ?: "修改收藏夹失败"
@@ -387,10 +388,10 @@ class FavoritesViewModel : ViewModel() {
                         folders = folders,
                         folderCovers = extractFolderCovers(folders)
                     )
-                    Log.d(BilibiliApp.TAG, "favFolders deleted: ids=$ids")
+                    Log.d("BiliPure", "favFolders deleted: ids=$ids")
                 }
                 .onFailure { e ->
-                    Log.e(BilibiliApp.TAG, "confirmDeleteFolders failed", e)
+                    Log.e("BiliPure", "confirmDeleteFolders failed", e)
                     _uiState.value = _uiState.value.copy(
                         deletingFolders = false,
                         opError = e.message ?: "删除收藏夹失败"

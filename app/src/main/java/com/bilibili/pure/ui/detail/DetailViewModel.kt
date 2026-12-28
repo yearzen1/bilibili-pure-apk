@@ -4,81 +4,25 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bilibili.pure.BilibiliApp
-import com.bilibili.pure.data.api.BilibiliApi
-import com.bilibili.pure.data.fav.extractFolderCovers
-import com.bilibili.pure.data.model.CommentCursor
-import com.bilibili.pure.data.model.CommentItem
-import com.bilibili.pure.data.model.FavFolder
-import com.bilibili.pure.data.model.SeasonArchiveItem
-import com.bilibili.pure.data.model.SeasonMeta
-import com.bilibili.pure.data.model.UgcSeason
-import com.bilibili.pure.data.model.VideoInfo
-import com.bilibili.pure.data.repository.ChannelRepository
-import com.bilibili.pure.data.repository.CommentRepository
-import com.bilibili.pure.data.repository.PlaybackRepository
-import com.bilibili.pure.data.repository.FavoriteRepository
+import com.bilibili.pure.domain.port.SessionPort
+import com.bilibili.pure.domain.download.DownloadActions
+import com.bilibili.pure.domain.lists.extractFolderCovers
+import com.bilibili.pure.domain.detail.*
+import com.bilibili.pure.domain.model.CommentItem
+import com.bilibili.pure.domain.model.FavFolder
+import com.bilibili.pure.domain.model.SeasonArchiveItem
+import com.bilibili.pure.domain.model.SeasonMeta
+import com.bilibili.pure.domain.model.UgcSeason
+import com.bilibili.pure.domain.model.VideoInfo
+import com.bilibili.pure.domain.port.ChannelPort
+import com.bilibili.pure.domain.port.CommentPort
+import com.bilibili.pure.domain.port.PlaybackPort
+import com.bilibili.pure.domain.port.FavoritePort
 import com.bilibili.pure.util.decodeHtmlEntities
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-
-internal fun appendUniqueComments(
-    existing: List<CommentItem>,
-    incoming: List<CommentItem>
-): List<CommentItem> = (existing + incoming).distinctBy { it.rpid }
-
-internal data class CommentPageState(
-    val nextCursor: Int,
-    val hasMore: Boolean
-)
-
-internal fun resolveCommentPage(
-    cursor: CommentCursor?,
-    requestedCursor: Int
-): CommentPageState {
-    val nextCursor = cursor?.next ?: 0
-    return CommentPageState(
-        nextCursor = nextCursor,
-        hasMore = cursor != null && !cursor.isEnd && nextCursor > requestedCursor
-    )
-}
-
-internal fun isCurrentCommentRequest(
-    requestGeneration: Long,
-    currentGeneration: Long
-): Boolean = requestGeneration == currentGeneration
-
-internal data class FavDealParams(
-    val addMediaIds: String,
-    val delMediaIds: String
-)
-
-internal fun parseDedeUserId(cookies: String): Long? = cookies
-    .split(";")
-    .firstOrNull { it.trim().startsWith("DedeUserID=") }
-    ?.substringAfter("DedeUserID=")
-    ?.trim()
-    ?.toLongOrNull()
-
-internal fun pickDefaultFolderId(folders: List<FavFolder>): Long? {
-    if (folders.isEmpty()) return null
-    val default = folders.firstOrNull { (it.attr and 0b10) == 0 }
-    return (default ?: folders.first()).id
-}
-
-internal fun favDealParams(favor: Boolean, folderIds: List<Long>): FavDealParams? {
-    if (folderIds.isEmpty()) return null
-    val ids = folderIds.joinToString(",")
-    return if (favor) {
-        FavDealParams(addMediaIds = ids, delMediaIds = "")
-    } else {
-        FavDealParams(addMediaIds = "", delMediaIds = ids)
-    }
-}
-
-internal fun favouredFolderIds(folders: List<FavFolder>): List<Long> =
-    folders.filter { it.favState != 0 }.map { it.id }
 
 data class ReplyThread(
     val items: List<CommentItem> = emptyList(),
@@ -98,10 +42,7 @@ data class DetailUiState(
     val error: String? = null,
     val replyThreads: Map<Long, ReplyThread> = emptyMap(),
     val expandedReplies: Set<Long> = emptySet(),
-    val nextCursor: Int = 0,
-    val commentPageFailed: Boolean = false,
-    val hasMoreComments: Boolean = true,
-    val loadingMore: Boolean = false,
+    val commentPage: CommentPageState = CommentPageState(0, false),
     val isFavorited: Boolean = false,
     val favoriteCount: Long = 0,
     val isTogglingFavorite: Boolean = false,
@@ -129,19 +70,16 @@ data class DetailUiState(
 )
 
 class DetailViewModel(
-    private val playback: PlaybackRepository = PlaybackRepository(),
-    private val comments: CommentRepository = CommentRepository(),
-    private val favorites: FavoriteRepository = FavoriteRepository(),
-    private val channel: ChannelRepository = ChannelRepository()
+    private val playback: PlaybackPort,
+    private val comments: CommentPort,
+    private val favorites: FavoritePort,
+    private val channel: ChannelPort,
+    private val sessions: SessionPort,
+    val downloads: DownloadActions
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DetailUiState())
     val uiState: StateFlow<DetailUiState> = _uiState.asStateFlow()
-    internal val downloads by lazy {
-        val app = BilibiliApp.instance
-        val manager = com.bilibili.pure.data.download.DownloadManager.getInstance(app)
-        DownloadActions(manager::getDownload, playback::getPlayUrlDash, manager::startBatchDownload)
-    }
 
     private var commentsRequestGeneration = 0L
 
@@ -152,7 +90,7 @@ class DetailViewModel(
 
     fun load(bvid: String) {
         Log.d(BilibiliApp.TAG, "load detail: bvid=$bvid")
-        val isLoggedIn = BilibiliApi.loginCookies.isNotEmpty()
+        val isLoggedIn = sessions.uid != null
         _uiState.value = DetailUiState(
             isLoading = true,
             isLoggedIn = isLoggedIn,
@@ -190,7 +128,7 @@ class DetailViewModel(
     }
 
     private suspend fun checkFavoured(aid: Long) {
-        if (BilibiliApi.loginCookies.isEmpty()) return
+        if (sessions.uid == null) return
         favorites.checkFavoured(aid)
             .onSuccess { favoured ->
                 _uiState.value = _uiState.value.copy(
@@ -250,7 +188,7 @@ class DetailViewModel(
         }
     }
 
-    private fun favUid(): Long? = parseDedeUserId(BilibiliApi.loginCookies)
+    private fun favUid(): Long? = sessions.uid?.toLongOrNull()
 
     private fun openFavPicker(aid: Long) {
         val uid = favUid() ?: return
@@ -450,8 +388,7 @@ class DetailViewModel(
                 _uiState.value = _uiState.value.copy(
                     comments = replies,
                     pinnedComments = pinned,
-                    nextCursor = pageState.nextCursor,
-                    hasMoreComments = pageState.hasMore,
+                    commentPage = pageState,
                     loadingComments = false
                 )
             }
@@ -470,10 +407,7 @@ class DetailViewModel(
             commentSortMode = mode,
             comments = null,
             pinnedComments = emptyList(),
-            nextCursor = 0,
-            commentPageFailed = false,
-            hasMoreComments = true,
-            loadingMore = false,
+            commentPage = CommentPageState(0, false),
             loadingComments = true,
             expandedReplies = emptySet(),
             replyThreads = emptyMap(),
@@ -550,13 +484,14 @@ class DetailViewModel(
         )
     }
 
-    fun loadMoreComments(aid: Long) {
+    fun loadMoreComments(aid: Long, manual: Boolean) {
         val state = _uiState.value
-        if (state.loadingMore || !state.hasMoreComments) return
-        val requestedCursor = state.nextCursor
+        if (state.videoInfo?.aid != aid || state.comments == null) return
+        val page = state.commentPage.begin(manual) ?: return
+        val requestedCursor = page.nextCursor
         val requestGeneration = commentsRequestGeneration
+        _uiState.value = state.copy(commentPage = page)
         viewModelScope.launch {
-            _uiState.value = state.copy(loadingMore = true, commentPageFailed = false)
             comments.getComments(aid, page = requestedCursor, mode = state.commentSortMode)
                 .onSuccess { commentList ->
                     if (!isCurrentCommentRequest(requestGeneration, commentsRequestGeneration)) return@onSuccess
@@ -571,15 +506,13 @@ class DetailViewModel(
                     Log.d(BilibiliApp.TAG, "more comments loaded: ${newReplies.size} comments, cursor=${cursor}")
                     _uiState.value = _uiState.value.copy(
                         comments = appendUniqueComments(_uiState.value.comments ?: emptyList(), newReplies),
-                        nextCursor = pageState.nextCursor,
-                        hasMoreComments = pageState.hasMore,
-                        loadingMore = false
+                        commentPage = pageState
                     )
                 }
                 .onFailure {
                     if (!isCurrentCommentRequest(requestGeneration, commentsRequestGeneration)) return@onFailure
                     Log.e(BilibiliApp.TAG, "load more comments failed", it)
-                    _uiState.value = _uiState.value.copy(loadingMore = false, commentPageFailed = true)
+                    _uiState.value = _uiState.value.copy(commentPage = page.failed())
                 }
         }
     }

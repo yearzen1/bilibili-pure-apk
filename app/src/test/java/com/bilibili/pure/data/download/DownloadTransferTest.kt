@@ -1,6 +1,7 @@
 package com.bilibili.pure.data.download
 
-import com.bilibili.pure.data.model.DownloadInfo
+import com.bilibili.pure.domain.download.formatRemaining
+import com.bilibili.pure.domain.model.DownloadInfo
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -42,6 +43,9 @@ class DownloadTransferTest {
         assertEquals(5L, TransferPlan.fromResponse(0, 200, null, -1, 5).total)
         assertThrows(IOException::class.java) {
             TransferPlan.fromResponse(0, 200, null, 3, 5)
+        }
+        assertThrows(IOException::class.java) {
+            TransferPlan.fromResponse(0, 206, "bytes 0-2/3", 3, 5)
         }
     }
 
@@ -109,6 +113,40 @@ class DownloadTransferTest {
     }
 
     @Test
+    fun legacyMetadataRoundTripsWithoutRenamingVideoOrChangingMissingDuration() {
+        val original = """[{"id":"BV1_2","bvid":"BV1","cid":2,"title":"test","cover":"","quality":80,"qualityDesc":"1080P","filePath":"/legacy.mp4","status":2,"fileSize":42,"totalSize":42}]"""
+        val codec = DownloadMetadataCodec()
+        val item = codec.decode(original).single()
+        assertEquals("/legacy.mp4", item.filePath)
+        assertEquals(0L, item.durationSec)
+        assertEquals("", item.part)
+        assertEquals(1, item.page)
+        assertEquals(DownloadInfo.STATUS_COMPLETED, item.status)
+        assertEquals(item, codec.decode(codec.encode(listOf(item))).single())
+    }
+
+    @Test
+    fun notificationsAndDownloadsUseTheSameTimeUnits() {
+        for ((seconds, expected) in mapOf(
+            0L to "剩余 1 秒以下", 59L to "剩余 59 秒", 60L to "剩余 1 分",
+            61L to "剩余 1 分 1 秒", 3600L to "剩余 1 小时", 3661L to "剩余 1 小时 1 分"
+        )) {
+            assertEquals(expected, formatRemaining(seconds))
+            assertEquals(expected, DownloadNotificationHelper.formatRemaining(seconds))
+        }
+    }
+
+    @Test
+    fun pendingPolicyRejectsQualityChangesAndDuplicateClaims() {
+        var backing = listOf(task("A", "existing.mp4", DownloadInfo.STATUS_FAILED))
+        val store = DownloadListStore({ backing }, { backing = it })
+        val request = backing.single().copy(filePath = "new.mp4")
+        assertEquals(0, store.enqueuePending(listOf(request.copy(quality = 32))).size)
+        assertEquals(1, store.enqueuePending(listOf(request, request)).size)
+        assertEquals("existing.mp4", backing.single().filePath)
+    }
+
+    @Test
     fun repeatedResumeHasExactlyOneOwner() = runBlocking {
         val item = task("A", "existing.mp4", DownloadInfo.STATUS_PAUSED)
         var backing = listOf(item)
@@ -119,5 +157,22 @@ class DownloadTransferTest {
         val queued = requests.awaitAll().flatten().single()
         assertEquals("existing.mp4", queued.filePath)
         assertEquals(DownloadInfo.STATUS_PENDING, queued.status)
+    }
+
+    @Test
+    fun repeatedProgressUsesOneSnapshotAndPersistsBeforePublishing() {
+        var reads = 0
+        var writes = 0
+        var stored = listOf(task("A", "old.mp4", DownloadInfo.STATUS_DOWNLOADING))
+        val store = DownloadListStore({ reads++; stored }, { writes++; stored = it })
+        val initial = store.all()
+        repeat(30) { index ->
+            store.update("A") { it.copy(fileSize = index.toLong()) }
+            assertEquals(stored, store.all())
+        }
+        assertEquals(1, reads)
+        assertEquals(30, writes)
+        assertNotEquals(initial, store.all())
+        assertEquals(stored, DownloadListStore({ stored }, {}).all())
     }
 }

@@ -25,7 +25,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.bilibili.pure.data.model.SubtitleCue
+import com.bilibili.pure.domain.model.SubtitleCue
 import com.bilibili.pure.util.SubtitleParser
 import kotlin.math.roundToInt
 

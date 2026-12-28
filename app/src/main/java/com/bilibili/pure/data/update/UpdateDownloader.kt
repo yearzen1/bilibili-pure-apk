@@ -1,5 +1,7 @@
 package com.bilibili.pure.data.update
 
+import com.bilibili.pure.domain.update.UpdateDownloaderApi
+
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo

@@ -1,5 +1,7 @@
 package com.bilibili.pure.ui.profile
 
+import com.bilibili.pure.ui.common.LocalViewModels
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -29,7 +31,7 @@ fun ProfileScreen(
     onFollowingClick: () -> Unit = {},
     onDownloadsClick: () -> Unit = {},
     onSettingsClick: () -> Unit = {},
-    viewModel: ProfileViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    viewModel: ProfileViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = LocalViewModels.current)
 ) {
     val state = remember { viewModel.getState() }
     var isLoggedIn by remember { mutableStateOf(state.isLoggedIn) }

@@ -1,5 +1,7 @@
 package com.bilibili.pure.ui.login
 
+import com.bilibili.pure.ui.common.LocalViewModels
+
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
@@ -21,7 +23,7 @@ private const val QR_SIZE = 256
 fun LoginScreen(
     onBack: () -> Unit,
     onLoginSuccess: () -> Unit,
-    viewModel: LoginViewModel = viewModel()
+    viewModel: LoginViewModel = viewModel(factory = LocalViewModels.current)
 ) {
     val state by viewModel.state.collectAsState()
     val method by viewModel.method.collectAsState()
@@ -31,7 +33,7 @@ fun LoginScreen(
     }
     BackHandler(onBack = close)
     LaunchedEffect(state) {
-        if (state == LoginUiState.Success) onLoginSuccess()
+        if (state == LoginUiState.Success && viewModel.consumeSuccess()) onLoginSuccess()
     }
 
     Scaffold(

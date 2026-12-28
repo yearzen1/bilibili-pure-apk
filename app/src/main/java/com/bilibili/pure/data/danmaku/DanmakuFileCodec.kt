@@ -1,6 +1,6 @@
 package com.bilibili.pure.data.danmaku
 
-import com.bilibili.pure.data.model.DanmakuItem
+import com.bilibili.pure.domain.model.DanmakuItem
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import java.io.File
@@ -35,16 +35,32 @@ object DanmakuFileCodec {
     fun sidecarFile(videoFile: File): File =
         File(videoFile.parentFile, sidecarName(videoFile.name))
 
-    /**
-     * 判断同目录文件是否是字幕 sidecar，规则与本地播放原有扫描逻辑一致，
-     * 但排除视频本身和 `.danmaku.json` 弹幕文件。
-     */
+    /** 字幕以视频名和下划线开头，排除弹幕文件。 */
     fun isSubtitleSidecar(fileName: String, videoFileName: String): Boolean {
         val baseName = videoFileName.substringBeforeLast('.', videoFileName)
-        return fileName.startsWith(baseName) &&
+        return fileName.startsWith("${baseName}_") &&
             fileName.endsWith(".json") &&
-            fileName != "$baseName.json" &&
+            fileName != "${baseName}_.json" &&
             !fileName.endsWith(SIDECAR_SUFFIX)
+    }
+
+    /** 旧文件名可能互为前缀。按同目录最长视频名匹配，保留语言代码中的下划线。 */
+    internal fun subtitleFiles(video: File, knownPaths: List<String>): List<File> {
+        val dir = video.parentFile ?: return emptyList()
+        val files = dir.listFiles() ?: return emptyList()
+        val prefix = "${video.nameWithoutExtension}_"
+        // 下载记录也参与匹配，保护视频暂时不存在的其他任务。
+        val registered = knownPaths.asSequence().map { File(it) }.filter { it.parentFile == dir }
+        val present = files.asSequence().filter { it.extension.equals("mp4", ignoreCase = true) }
+        val longerPrefixes = (registered + present)
+            .map { it.nameWithoutExtension }
+            .filter { it.startsWith(prefix) }
+            .map { "${it}_" }
+            .toSet()
+        return files.filter { file ->
+            isSubtitleSidecar(file.name, video.name) &&
+                longerPrefixes.none { file.name.startsWith(it) } && file.isFile
+        }
     }
 
     fun encode(segments: Map<Int, List<DanmakuItem>>): String = gson.toJson(segments)

@@ -1,6 +1,7 @@
 package com.bilibili.pure.ui.search
 
-import com.bilibili.pure.data.model.SearchVideoItem
+import com.bilibili.pure.domain.model.SearchVideoItem
+import com.bilibili.pure.domain.port.SearchPort
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,6 +14,12 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SearchPagerTest {
+    private fun searchSource(
+        fetch: suspend (String, Int, String?) -> Result<Pair<List<SearchVideoItem>, Int>>
+    ) = object : SearchPort {
+        override suspend fun search(keyword: String, page: Int, order: String?) = fetch(keyword, page, order)
+    }
+
     private fun video(id: String) = SearchVideoItem(
         id, 1L, "<em>$id</em>", "", "up", 0L, 0L, 0L, "01:02", ""
     )
@@ -22,7 +29,7 @@ class SearchPagerTest {
         val state = MutableStateFlow(SearchUiState(query = "a"))
         val release = CompletableDeferred<Unit>()
         var started = false
-        val source = VideoSearch { keyword, page, _ ->
+        val source = searchSource { keyword, page, _ ->
             if (page == 2) {
                 started = true
                 withContext(NonCancellable) { release.await() }
@@ -46,10 +53,33 @@ class SearchPagerTest {
     }
 
     @Test
+    fun staleSortResponseCannotOverrideTheNewOrderForTheSameKeyword() = runBlocking {
+        val state = MutableStateFlow(SearchUiState(query = "a"))
+        val release = CompletableDeferred<Unit>()
+        val requests = mutableListOf<String?>()
+        val source = searchSource { _, _, order ->
+            requests += order
+            if (order.isNullOrEmpty()) withContext(NonCancellable) { release.await() }
+            Result.success(listOf(video("id-$order")) to 1)
+        }
+        val pager = SearchPager(this, source, state, { listOf(it) }, 0)
+        pager.search()
+        yield()
+        state.value = state.value.copy(sortBy = SearchSortOption("click", "最多播放"))
+        pager.search()
+        yield()
+        release.complete(Unit)
+        yield()
+        assertEquals(listOf("", "click"), requests)
+        assertEquals("id-click", state.value.results.single().bvid)
+        assertFalse(state.value.isLoading)
+    }
+
+    @Test
     fun clearSuppressesEvenAFailureReturnedAfterCancellation() = runBlocking {
         val state = MutableStateFlow(SearchUiState(query = "a"))
         val release = CompletableDeferred<Unit>()
-        val source = VideoSearch { _, _, _ ->
+        val source = searchSource { _, _, _ ->
             withContext(NonCancellable) { release.await() }
             Result.failure(IllegalStateException("late error"))
         }
@@ -68,7 +98,7 @@ class SearchPagerTest {
     fun pagesUseSubmittedKeywordAndIgnoreRepeatedTriggersAndDuplicateIds() = runBlocking {
         val state = MutableStateFlow(SearchUiState(query = " a "))
         val requests = mutableListOf<Pair<String, Int>>()
-        val source = VideoSearch { keyword, page, _ ->
+        val source = searchSource { keyword, page, _ ->
             requests.add(keyword to page)
             Result.success(listOf(video("1"), video(""), video("$page"), video("$page")) to 2)
         }

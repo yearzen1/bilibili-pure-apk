@@ -9,11 +9,12 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import coil.decode.GifDecoder
 import coil.decode.ImageDecoderDecoder
-import com.bilibili.pure.data.api.BilibiliApi
+import com.bilibili.pure.data.api.BilibiliClient
 import com.bilibili.pure.data.download.DownloadManager
 import com.bilibili.pure.data.local.PendingReportManager
-import com.bilibili.pure.data.local.ProgressSync
+import com.bilibili.pure.domain.progress.ProgressSync
 import com.bilibili.pure.data.local.SessionStore
+import com.bilibili.pure.data.repository.PlaybackRepository
 import com.bilibili.pure.data.repository.HistoryRepository
 import com.bilibili.pure.data.local.AppSettings
 import com.bilibili.pure.data.local.WifiMonitor
@@ -25,11 +26,25 @@ import java.util.UUID
 
 class BilibiliApp : Application(), ImageLoaderFactory {
 
+    val settings by lazy { AppSettings(this) }
+    val wifi by lazy { WifiMonitor(this) }
+    val network by lazy {
+        val prefs = getSharedPreferences("bili_prefs", MODE_PRIVATE)
+        val id = prefs.getString("buvid3", null) ?: UUID.randomUUID().toString().also {
+            prefs.edit().putString("buvid3", it).apply()
+        }
+        BilibiliClient(id) { sessions.current }
+    }
+    val playback by lazy { PlaybackRepository(network.api, network.httpClient) }
+    val downloads by lazy {
+        DownloadManager(this, playback, network.httpClient) { settings.wifiOnlyDownload && !wifi.isConnected() }
+    }
+    val graph by lazy { AppGraph(this) }
     val sessions by lazy { SessionStore(getSharedPreferences("bili_prefs", MODE_PRIVATE)) }
 
     private val progress by lazy {
         val queue = PendingReportManager(getSharedPreferences("bili_prefs", MODE_PRIVATE))
-        val repository = HistoryRepository()
+        val repository = HistoryRepository(network.api)
         ProgressSync({ sessions.current }, queue::all, queue::add, queue::remove) { session, aid, cid, seconds ->
             repository.reportProgress(session, aid, cid, seconds).isSuccess
         }
@@ -46,19 +61,12 @@ class BilibiliApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
-        instance = this
-        AppSettings.init(this)
-        val prefs = getSharedPreferences("bili_prefs", MODE_PRIVATE)
-        if (!prefs.contains("buvid3")) {
-            prefs.edit().putString("buvid3", UUID.randomUUID().toString()).apply()
-        }
-        BilibiliApi.buvid3 = prefs.getString("buvid3", "")!!
-        BilibiliApi.activateBuvidIfNeeded(appScope)
+        network.activateBuvidIfNeeded(appScope)
         Log.d(TAG, "App started")
-        WifiMonitor.start(this)
+        wifi.start()
         appScope.launch {
-            WifiMonitor.wifiLost.collect {
-                if (AppSettings.wifiOnlyDownload) DownloadManager.getInstance(this@BilibiliApp).pauseForWifi()
+            wifi.wifiLost.collect {
+                if (settings.wifiOnlyDownload) downloads.pauseForWifi()
             }
         }
     }
@@ -83,7 +91,7 @@ class BilibiliApp : Application(), ImageLoaderFactory {
                     add(GifDecoder.Factory())
                 }
             }
-            .okHttpClient { BilibiliApi.httpClient }
+            .okHttpClient { network.httpClient }
             // 列表滚动时大量图片淡入会持续申请新帧、增加绘制开销，
             // 跨淡入默认关闭，需要动画的地方用 ImageRequest 单独开。
             .crossfade(false)
@@ -92,8 +100,6 @@ class BilibiliApp : Application(), ImageLoaderFactory {
 
     companion object {
         const val TAG = "BiliPure"
-        lateinit var instance: BilibiliApp
-            private set
     }
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

@@ -1,6 +1,5 @@
 package com.bilibili.pure.data.model
 
-import androidx.compose.runtime.Immutable
 import com.google.gson.JsonDeserializationContext
 import com.google.gson.JsonDeserializer
 import com.google.gson.JsonElement
@@ -43,8 +42,8 @@ data class VideoInfo(
     val title: String,
     val pic: String,
     val desc: String,
-    val owner: VideoOwner,
-    val stat: VideoStat,
+    val owner: VideoOwner? = null,
+    val stat: VideoStat? = null,
     val cid: Long,
     val tid: Long = 0,
     val tname: String = "",
@@ -158,8 +157,8 @@ data class CommentList(
 
 data class CommentItem(
     val rpid: Long,
-    val content: CommentContent,
-    val member: CommentMember,
+    val content: CommentContent? = null,
+    val member: CommentMember? = null,
     val like: Int = 0,
     val rcount: Int = 0,
     val ctime: Long = 0,
@@ -301,40 +300,6 @@ data class DashFlac(
     val audio: DashStream? = null
 )
 
-data class QualityOption(
-    val quality: Int,
-    val description: String
-)
-
-data class DownloadInfo(
-    val id: String,
-    val bvid: String,
-    val cid: Long,
-    val title: String,
-    val cover: String,
-    val quality: Int,
-    val qualityDesc: String,
-    val filePath: String,
-    val fileSize: Long = 0,
-    val totalSize: Long = -1,
-    val status: Int = 0,
-    val speed: Long = 0,
-    val createTime: Long = System.currentTimeMillis(),
-    val page: Int = 1,
-    val part: String = "",
-    val aid: Long = 0,
-    /** 视频时长（秒），用于计算下载弹幕的分段数；旧记录为 0。 */
-    val durationSec: Long = 0
-) {
-    companion object {
-        const val STATUS_PENDING = 0
-        const val STATUS_DOWNLOADING = 1
-        const val STATUS_COMPLETED = 2
-        const val STATUS_FAILED = 3
-        const val STATUS_PAUSED = 4
-    }
-}
-
 data class HistoryPage(
     val page: Int = 1,
     val part: String = "",
@@ -347,8 +312,8 @@ data class HistoryItem(
     val aid: Long,
     val title: String,
     val pic: String? = null,
-    val owner: VideoOwner,
-    val stat: VideoStat,
+    val owner: VideoOwner? = null,
+    val stat: VideoStat? = null,
     val duration: Long,
     val progress: Long,
     @SerializedName("view_at") val viewAt: Long,
@@ -525,7 +490,7 @@ data class FavResourceItem(
     val type: Int,
     val title: String,
     val cover: String,
-    val upper: FavResourceUpper,
+    val upper: FavResourceUpper? = null,
     @SerializedName("cnt_info") val cntInfo: FavResourceCntInfo? = null,
     val duration: Long = 0,
     val pubtime: Long = 0,
@@ -628,25 +593,12 @@ data class SubtitleTrackInfo(
     @SerializedName("id_str") val idStr: String = ""
 )
 
-data class SubtitleTrack(
-    val id: Long,
-    val lan: String,
-    val lanDoc: String,
-    val subtitleUrl: String,
-    val type: Int,
-    val aiStatus: Int = 0
-) {
-    val isAiSubtitle: Boolean get() = type == 1
-    val displayName: String get() = if (isAiSubtitle) "${lanDoc}（AI）" else lanDoc
-}
-
 data class SubtitleBody(
     val font_size: Float = 0.4f,
     val font_color: String = "#FFFFFF",
     val body: List<SubtitleCue> = emptyList()
 )
 
-@Immutable
 data class SubtitleCue(
     val from: Double = 0.0,
     val to: Double = 0.0,
@@ -655,7 +607,6 @@ data class SubtitleCue(
     val location: Int = 2
 )
 
-/** `x/player/videoshot` 原始响应。 */
 data class VideoShotRaw(
     @SerializedName("img_x_len") val imgXLen: Int = 0,
     @SerializedName("img_y_len") val imgYLen: Int = 0,
@@ -664,21 +615,3 @@ data class VideoShotRaw(
     val image: List<String> = emptyList(),
     val index: List<Int> = emptyList()
 )
-
-/** 进度条缩略图雪碧图信息。 */
-@Immutable
-data class VideoShot(
-    val spriteUrls: List<String> = emptyList(),
-    val cols: Int = 0,
-    val rows: Int = 0,
-    val tileWidth: Int = 0,
-    val tileHeight: Int = 0,
-    val frameTimesSec: List<Int> = emptyList()
-) {
-    /** 每张雪碧图包含的缩略图数量。 */
-    val perSheet: Int get() = cols * rows
-
-    val isValid: Boolean
-        get() = spriteUrls.isNotEmpty() && cols > 0 && rows > 0 &&
-                tileWidth > 0 && tileHeight > 0 && frameTimesSec.isNotEmpty()
-}

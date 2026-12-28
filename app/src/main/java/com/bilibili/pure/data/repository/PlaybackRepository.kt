@@ -5,38 +5,44 @@ import com.bilibili.pure.BilibiliApp
 import com.bilibili.pure.BuildConfig
 import com.bilibili.pure.data.api.BilibiliApi
 import com.bilibili.pure.data.danmaku.DanmakuProtoParser
-import com.bilibili.pure.data.model.*
+import com.bilibili.pure.domain.requestResult
+import com.bilibili.pure.data.model.toDomain
+import com.bilibili.pure.domain.model.*
+import com.bilibili.pure.domain.port.PlaybackPort
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-class PlaybackRepository(private val api: BilibiliApi = BilibiliApi.create()) {
-    suspend fun getVideoInfo(bvid: String): Result<VideoInfo> {
+class PlaybackRepository(
+    private val api: BilibiliApi,
+    private val client: okhttp3.Call.Factory
+) : PlaybackPort {
+    override suspend fun getVideoInfo(bvid: String): Result<VideoInfo> {
         if (BuildConfig.DEBUG) Log.d(BilibiliApp.TAG, "getVideoInfo: bvid=$bvid")
         return requestResult {
             val response = api.getVideoInfo(bvid)
             if (BuildConfig.DEBUG) Log.d(BilibiliApp.TAG, "getVideoInfo response: code=${response.code} msg=${response.message}")
             if (response.code == 0) {
-                response.data ?: throw Exception("Video not found")
+                response.data?.toDomain() ?: throw Exception("Video not found")
             } else {
                 throw Exception(response.message)
             }
         }.onFailure { Log.e(BilibiliApp.TAG, "getVideoInfo failed", it) }
     }
 
-    suspend fun getPlayUrl(bvid: String, cid: Long, qn: Int): Result<String> = requestResult {
+    override suspend fun getPlayUrl(bvid: String, cid: Long, qn: Int): Result<String> = requestResult {
         val response = api.getPlayUrl(bvid = bvid, cid = cid, qn = qn)
         check(response.code == 0) { response.message }
         response.data?.durl?.firstOrNull()?.url?.takeIf { it.isNotBlank() }
             ?: error("No playable URL")
     }
 
-    suspend fun getPlayUrlDash(bvid: String, cid: Long): Result<PlayUrlInfo> {
+    override suspend fun getPlayUrlDash(bvid: String, cid: Long): Result<PlayUrlInfo> {
         if (BuildConfig.DEBUG) Log.d(BilibiliApp.TAG, "getPlayUrlDash: bvid=$bvid cid=$cid fnval=16")
         return requestResult {
             val response = api.getPlayUrlDash(bvid = bvid, cid = cid)
             if (BuildConfig.DEBUG) Log.d(BilibiliApp.TAG, "getPlayUrlDash response: code=${response.code} msg=${response.message}")
             if (response.code == 0) {
-                val playUrl = response.data ?: throw Exception("No play URL data")
+                val playUrl = response.data?.toDomain() ?: throw Exception("No play URL data")
                 if (BuildConfig.DEBUG) {
                     val acceptDesc = playUrl.accept_description?.joinToString(", ") ?: "N/A"
                     val acceptQual = playUrl.accept_quality?.joinToString(", ") ?: "N/A"
@@ -58,7 +64,7 @@ class PlaybackRepository(private val api: BilibiliApi = BilibiliApi.create()) {
         }.onFailure { Log.e(BilibiliApp.TAG, "getPlayUrlDash exception", it) }
     }
 
-    suspend fun getSubtitleTracks(aid: Long, cid: Long): Result<List<SubtitleTrack>> {
+    override suspend fun getSubtitleTracks(aid: Long, cid: Long): Result<List<SubtitleTrack>> {
         if (BuildConfig.DEBUG) Log.d(BilibiliApp.TAG, "getSubtitleTracks: aid=$aid cid=$cid")
         return requestResult {
             val response = api.getPlayerInfo(aid = aid, cid = cid)
@@ -84,7 +90,7 @@ class PlaybackRepository(private val api: BilibiliApi = BilibiliApi.create()) {
     }
 
     /** 拉取进度条缩略图雪碧图信息；失败或数据不完整时返回失败，由调用方静默降级。 */
-    suspend fun getVideoShot(aid: Long, cid: Long): Result<VideoShot> {
+    override suspend fun getVideoShot(aid: Long, cid: Long): Result<VideoShot> {
         if (BuildConfig.DEBUG) Log.d(BilibiliApp.TAG, "getVideoShot: aid=$aid cid=$cid")
         return requestResult {
             val response = api.getVideoShot(aid = aid, cid = cid)
@@ -106,7 +112,7 @@ class PlaybackRepository(private val api: BilibiliApi = BilibiliApi.create()) {
     }
 
     /** 拉取一段弹幕；失败或数据为空时返回空列表，由调用方静默降级。 */
-    suspend fun getDanmakuSegment(aid: Long, cid: Long, segmentIndex: Int): Result<List<DanmakuItem>> {
+    override suspend fun getDanmakuSegment(aid: Long, cid: Long, segmentIndex: Int): Result<List<DanmakuItem>> {
         if (BuildConfig.DEBUG) Log.d(BilibiliApp.TAG, "getDanmakuSegment: aid=$aid cid=$cid index=$segmentIndex")
         return requestResult {
             val response = api.getDanmakuSegment(cid = cid, aid = aid, segmentIndex = segmentIndex)
@@ -138,7 +144,7 @@ class PlaybackRepository(private val api: BilibiliApi = BilibiliApi.create()) {
         }
     }
 
-    suspend fun getSubtitleContent(url: String): Result<SubtitleBody> {
+    override suspend fun getSubtitleContent(url: String): Result<SubtitleBody> {
         if (BuildConfig.DEBUG) Log.d(BilibiliApp.TAG, "getSubtitleContent: url=${url.take(80)}")
         return requestResult {
             val request = okhttp3.Request.Builder()
@@ -147,11 +153,11 @@ class PlaybackRepository(private val api: BilibiliApi = BilibiliApi.create()) {
                 .header("Referer", "https://www.bilibili.com/")
                 .build()
             val responseBody = withContext(Dispatchers.IO) {
-                BilibiliApi.httpClient.newCall(request).execute().use { response ->
+                client.newCall(request).execute().use { response ->
                     response.body?.string() ?: throw Exception("Empty response")
                 }
             }
-            val body = com.google.gson.Gson().fromJson(responseBody, SubtitleBody::class.java)
+            val body = com.google.gson.Gson().fromJson(responseBody, com.bilibili.pure.data.model.SubtitleBody::class.java).toDomain()
             if (BuildConfig.DEBUG) Log.d(BilibiliApp.TAG, "getSubtitleContent: ${body.body.size} cues")
             body
         }.onFailure { Log.e(BilibiliApp.TAG, "getSubtitleContent failed", it) }
