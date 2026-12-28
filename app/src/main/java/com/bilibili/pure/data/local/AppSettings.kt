@@ -14,6 +14,7 @@ class AppSettings(context: Context) : SettingsPort {
         const val KEY_WIFI_ONLY_PLAYBACK = "wifi_only_playback"
         const val KEY_WIFI_ONLY_DOWNLOAD = "wifi_only_download"
         const val KEY_THEME_MODE = "theme_mode"
+        const val KEY_LEFT_HANDED_FAB = "left_handed_fab"
         const val KEY_UPDATE_PROMPTED_TAG = "update_prompted_tag"
         const val KEY_KEEP_SCREEN_ON = "keep_screen_on_while_playing"
         const val KEY_DANMAKU_ENABLED = "danmaku_enabled"
@@ -27,6 +28,14 @@ class AppSettings(context: Context) : SettingsPort {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private var themeModeState by mutableIntStateOf(0)
+    private var leftHandedFabState by mutableStateOf(prefs.getBoolean(KEY_LEFT_HANDED_FAB, false))
+
+    override var leftHandedFab: Boolean
+        get() = leftHandedFabState
+        set(value) {
+            leftHandedFabState = value
+            prefs.edit().putBoolean(KEY_LEFT_HANDED_FAB, value).apply()
+        }
 
     private var keepScreenOnState by mutableStateOf(false)
 

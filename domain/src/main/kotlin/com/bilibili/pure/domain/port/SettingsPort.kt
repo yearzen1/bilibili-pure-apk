@@ -15,6 +15,7 @@ interface SettingsPort {
     var danmakuHintShown: Boolean
     var keepScreenOnWhilePlaying: Boolean
     var themeMode: Int
+    var leftHandedFab: Boolean
     var wifiOnlyPlayback: Boolean
     var wifiOnlyDownload: Boolean
     var updatePromptedTag: String

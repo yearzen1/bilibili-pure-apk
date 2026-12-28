@@ -1,5 +1,7 @@
 package com.bilibili.pure.ui.common
 
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -7,6 +9,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CommonUiLogicTest {
+    @Test
+    fun fabStaysInChosenPhysicalCorner() {
+        for (layout in LayoutDirection.values()) {
+            val button = IntSize(40, 40)
+            val panel = IntSize(360, 640)
+            val left = fabAlignment(true).align(button, panel, layout)
+            val right = fabAlignment(false).align(button, panel, layout)
+            assertEquals(0, left.x)
+            assertEquals(320, right.x)
+            assertEquals(600, left.y)
+            assertEquals(600, right.y)
+        }
+    }
+
 
     @Test
     fun scrollFabHiddenAtTop() {

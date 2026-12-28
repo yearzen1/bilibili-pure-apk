@@ -10,6 +10,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -75,6 +77,8 @@ fun SettingsScreen(onBack: () -> Unit = {}, recent: List<RecentVideo> = emptyLis
     var keepScreenOn by remember { mutableStateOf(settings.keepScreenOnWhilePlaying) }
     val themeMode = settings.themeMode
     var themeDialogVisible by remember { mutableStateOf(false) }
+    var fabDialogVisible by rememberSaveable { mutableStateOf(false) }
+    val fabPositions = mapOf(false to "右手模式（右下角）", true to "左手模式（左下角）")
     var themeSelected by remember { mutableStateOf(themeMode) }
 
 
@@ -109,6 +113,9 @@ fun SettingsScreen(onBack: () -> Unit = {}, recent: List<RecentVideo> = emptyLis
                         themeSelected = themeMode
                         themeDialogVisible = true
                     }
+                    SettingsRow("悬浮按钮位置", fabPositions.getValue(settings.leftHandedFab)) {
+                        fabDialogVisible = true
+                    }
                     SectionTitle("播放与下载")
                     ToggleRow("仅 Wi-Fi 下播放", wifiOnlyPlayback) {
                         wifiOnlyPlayback = it
@@ -135,6 +142,32 @@ fun SettingsScreen(onBack: () -> Unit = {}, recent: List<RecentVideo> = emptyLis
         }
     }
     if (feedbackDialogVisible) FeedbackDialog { feedbackDialogVisible = false }
+
+    if (fabDialogVisible) {
+        AlertDialog(
+            onDismissRequest = { fabDialogVisible = false },
+            title = { Text("悬浮按钮位置") },
+            text = {
+                Column(Modifier.selectableGroup()) {
+                    fabPositions.forEach { (left, label) ->
+                        val selected = settings.leftHandedFab == left
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                                .selectable(selected, role = Role.RadioButton) {
+                                    settings.leftHandedFab = left
+                                    fabDialogVisible = false
+                                },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected, onClick = null)
+                            Text(label, Modifier.padding(start = 12.dp))
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { fabDialogVisible = false }) { Text("取消") } }
+        )
+    }
 
     if (themeDialogVisible) {
         AlertDialog(

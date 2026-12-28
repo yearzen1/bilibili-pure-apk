@@ -14,10 +14,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+
+internal fun fabAlignment(leftHanded: Boolean): Alignment =
+    if (leftHanded) AbsoluteAlignment.BottomLeft else AbsoluteAlignment.BottomRight
 
 internal fun shouldShowScrollToTop(firstVisibleIndex: Int, threshold: Int = 2): Boolean =
     firstVisibleIndex > threshold
@@ -52,7 +56,7 @@ private fun BoxScope.ScrollButton(
         FloatingActionButton(
             onClick = { scope.launch { scroll() } },
             modifier = modifier
-                .align(Alignment.BottomEnd)
+                .align(fabAlignment(LocalSettings.current.leftHandedFab))
                 .padding(16.dp),
             containerColor = MaterialTheme.colorScheme.primaryContainer
         ) {

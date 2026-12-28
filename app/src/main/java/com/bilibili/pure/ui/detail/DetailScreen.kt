@@ -62,6 +62,7 @@ import com.bilibili.pure.domain.model.VideoPage
 import com.bilibili.pure.ui.common.CreateFolderDialog
 import com.bilibili.pure.ui.common.DismissSelectionCard
 import com.bilibili.pure.ui.common.LocalSettings
+import com.bilibili.pure.ui.common.fabAlignment
 import com.bilibili.pure.ui.common.LocalViewModels
 import com.bilibili.pure.ui.common.LocalWifi
 import com.bilibili.pure.ui.player.PlayerScreen
@@ -689,7 +690,7 @@ private fun CommentsPane(
         if (showScrollToTop) {
             SmallFloatingActionButton(
                 onClick = { scope.launch { listState.scrollToItem(0) } },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
+                modifier = Modifier.align(fabAlignment(LocalSettings.current.leftHandedFab)).padding(16.dp)
             ) { Icon(Icons.Default.KeyboardArrowUp, "回到顶部") }
         }
     }
