@@ -10,6 +10,18 @@ import org.junit.Test
 
 class CommonUiLogicTest {
     @Test
+    fun centeredFabKeepsPhysicalSide() {
+        for (layout in LayoutDirection.values()) {
+            for (left in listOf(true, false)) {
+                val offset = fabAlignment(left, centered = true)
+                    .align(IntSize(40, 40), IntSize(360, 640), layout)
+                assertEquals(if (left) 0 else 320, offset.x)
+                assertEquals(300, offset.y)
+            }
+        }
+    }
+
+    @Test
     fun fabStaysInChosenPhysicalCorner() {
         for (layout in LayoutDirection.values()) {
             val button = IntSize(40, 40)
