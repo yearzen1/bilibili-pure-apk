@@ -16,12 +16,10 @@ import com.bilibili.pure.data.repository.ChannelRepository
 import com.bilibili.pure.ui.common.QueryRunner
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 enum class ChannelViewMode { VIDEOS, SEASONS, SEASON_DETAIL, SEARCH }
 
@@ -111,6 +109,7 @@ class ChannelViewModel(
     private suspend fun loadSpaceInfo(mid: Long) {
         repository.getUserCard(mid)
             .onSuccess { card ->
+                if (_uiState.value.mid != mid) return@onSuccess
                 val info = card.card?.let {
                     SpaceAccInfo(mid = it.mid, name = it.name, face = it.face, sign = it.sign, attribute = 0)
                 }
@@ -124,16 +123,17 @@ class ChannelViewModel(
             .onFailure {
                 Log.e(BilibiliApp.TAG, "ChannelVM: loadSpaceInfo failed", it)
             }
-        withContext(NonCancellable) {
-            repository.checkRelation(mid)
-        }
+        if (_uiState.value.mid != mid || !_uiState.value.isLoggedIn) return
+        repository.checkRelation(mid)
             .onSuccess { followed ->
+                if (_uiState.value.mid != mid) return@onSuccess
                 _uiState.value = _uiState.value.copy(
                     isFollowed = followed,
                     followStatusLoading = false
                 )
             }
             .onFailure { e ->
+                if (_uiState.value.mid != mid) return@onFailure
                 Log.e(BilibiliApp.TAG, "ChannelVM: checkRelation also failed", e)
                 _uiState.value = _uiState.value.copy(followStatusLoading = false)
             }
@@ -147,12 +147,14 @@ class ChannelViewModel(
             val act = if (state.isFollowed) 2 else 1
             repository.modifyRelation(fid = state.mid, act = act)
                 .onSuccess {
+                    if (_uiState.value.mid != state.mid) return@onSuccess
                     _uiState.value = _uiState.value.copy(
                         isFollowed = !state.isFollowed,
                         isTogglingFollow = false
                     )
                 }
                 .onFailure { e ->
+                    if (_uiState.value.mid != state.mid) return@onFailure
                     Log.e(BilibiliApp.TAG, "ChannelVM: toggleFollow failed", e)
                     _uiState.value = _uiState.value.copy(isTogglingFollow = false)
                 }
@@ -203,6 +205,7 @@ class ChannelViewModel(
             var hasMore = true
             while (hasMore) {
                 val result = repository.getSpaceSeasons(mid, page)
+                if (_uiState.value.mid != mid) return@launch
                 if (result.isFailure) {
                     _uiState.value = _uiState.value.copy(
                         isLoadingSeasons = false,

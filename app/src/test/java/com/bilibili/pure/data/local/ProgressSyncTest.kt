@@ -30,16 +30,22 @@ class ProgressSyncTest {
     }
 
     @Test fun olderSuccessCannotRemoveNewerFailure() = runBlocking {
+        val release = CompletableDeferred<Unit>()
+        val started = mutableListOf<Long>()
         var queued: Long? = 1
         val sync = ProgressSync({ first }, { listOf(PendingReportEntry(1, 2, 1, 1)) },
             { _, _, seconds -> queued = seconds }, { _, _ -> queued = null }) { _, _, _, seconds ->
-            yield()
+            started.add(seconds)
+            if (seconds == 1L) release.await()
             seconds == 1L
         }
         coroutineScope {
-            launch { sync.flush() }
-            launch { sync.report(1, 2, 2) }
+            launch(start = CoroutineStart.UNDISPATCHED) { sync.flush() }
+            launch(start = CoroutineStart.UNDISPATCHED) { sync.report(1, 2, 2) }
+            assertEquals(listOf(1L), started)
+            release.complete(Unit)
         }
+        assertEquals(listOf(1L, 2L), started)
         assertEquals(2L, queued)
     }
 

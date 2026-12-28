@@ -18,12 +18,10 @@ import com.bilibili.pure.data.repository.CommentRepository
 import com.bilibili.pure.data.repository.PlaybackRepository
 import com.bilibili.pure.data.repository.FavoriteRepository
 import com.bilibili.pure.util.decodeHtmlEntities
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 internal fun appendUniqueComments(
     existing: List<CommentItem>,
@@ -207,9 +205,7 @@ class DetailViewModel(
     }
 
     private suspend fun checkFollowStatus(mid: Long) {
-        withContext(NonCancellable) {
-            channel.checkRelation(mid)
-        }
+        channel.checkRelation(mid)
             .onSuccess { followed ->
                 _uiState.value = _uiState.value.copy(
                     isFollowed = followed,
