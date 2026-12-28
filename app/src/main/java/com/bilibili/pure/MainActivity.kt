@@ -25,16 +25,12 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import com.bilibili.pure.data.local.AppSettings
-import com.bilibili.pure.data.local.PendingReportManager
-import com.bilibili.pure.data.repository.BilibiliRepository
 import com.bilibili.pure.data.update.UpdateDownloader
 import com.bilibili.pure.ui.channel.ChannelScreen
 import com.bilibili.pure.ui.detail.DetailScreen
@@ -69,12 +65,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         requestNotificationPermissionIfNeeded()
         handleOpenDownloadsIntent(intent)
-        // 冷启动时先让首帧渲染出来，再把「补报进度」这类后台活跑到 IO 线程，
+        // 冷启动时先让首帧渲染出来，再把「补报进度」这类后台活延后执行，
         // 避免和首屏抢主线程与网络。
         lifecycleScope.launch {
             delay(STARTUP_DEFERRED_TASK_DELAY_MS)
-            val pending = PendingReportManager(getSharedPreferences("bili_prefs", MODE_PRIVATE))
-            withContext(Dispatchers.IO) { BilibiliRepository().flushPendingReports(pending) }
+            BilibiliApp.instance.flushProgress()
         }
         setContent {
             BilibiliPureTheme(

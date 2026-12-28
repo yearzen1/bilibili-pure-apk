@@ -1,118 +1,49 @@
 package com.bilibili.pure.ui.history
 
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.bilibili.pure.BilibiliApp
 import com.bilibili.pure.data.model.HistoryItem
 import com.bilibili.pure.data.model.HistorySearchItem
 import com.bilibili.pure.data.model.HistoryPage
 import com.bilibili.pure.data.model.VideoOwner
 import com.bilibili.pure.data.model.VideoStat
-import com.bilibili.pure.data.repository.BilibiliRepository
+import com.bilibili.pure.data.repository.HistoryRepository
+import com.bilibili.pure.ui.common.QueryRunner
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 
 data class HistoryUiState(
     val items: List<HistoryItem> = emptyList(),
-    val searchResults: List<HistoryItem> = emptyList(),
     val searchQuery: String = "",
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
-    val isSearchLoading: Boolean = false,
     val error: String? = null,
     val currentPage: Int = 1,
     val hasMore: Boolean = false
 )
 
 class HistoryViewModel(
-    private val repository: BilibiliRepository = BilibiliRepository()
+    private val repository: HistoryRepository = HistoryRepository()
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(HistoryUiState())
-    val uiState: StateFlow<HistoryUiState> = _uiState.asStateFlow()
-
-    fun loadHistory() {
-        Log.d(BilibiliApp.TAG, "loadHistory")
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            repository.clearHistoryCache()
-            repository.getHistory(page = 1)
-                .onSuccess { list ->
-                    Log.d(BilibiliApp.TAG, "loadHistory success: ${list.size} items")
-                    _uiState.value = _uiState.value.copy(
-                        items = list,
-                        isLoading = false,
-                        currentPage = 1,
-                        hasMore = list.size >= 20
-                    )
-                }
-                .onFailure { e ->
-                    Log.e(BilibiliApp.TAG, "loadHistory error: ${e.message}")
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = e.message ?: "未知错误"
-                    )
-                }
+    private val pager = HistoryPager(viewModelScope) { keyword, page ->
+        if (keyword.isEmpty()) {
+            repository.getHistory(page = page)
+        } else {
+            repository.searchHistory(keyword, page).map { list -> list.map { it.toHistoryItem() }.filter { it.bvid.isNotBlank() } }
         }
     }
 
-    fun loadMore() {
-        val state = _uiState.value
-        if (state.isLoadingMore || !state.hasMore) return
+    val uiState = pager.uiState
 
-        val nextPage = state.currentPage + 1
-        Log.d(BilibiliApp.TAG, "loadMore: page=$nextPage")
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoadingMore = true)
-            repository.getHistory(page = nextPage)
-                .onSuccess { list ->
-                    _uiState.value = _uiState.value.copy(
-                        items = _uiState.value.items + list,
-                        isLoadingMore = false,
-                        currentPage = nextPage,
-                        hasMore = list.size >= 20
-                    )
-                }
-                .onFailure { e ->
-                    Log.e(BilibiliApp.TAG, "loadMore error: ${e.message}")
-                    _uiState.value = _uiState.value.copy(isLoadingMore = false)
-                }
-        }
-    }
+    fun loadHistory() = pager.loadHistory()
 
-    fun setSearchQuery(query: String) {
-        if (query.isBlank()) {
-            _uiState.value = _uiState.value.copy(
-                searchQuery = "", searchResults = emptyList(), isSearchLoading = false
-            )
-            return
-        }
-        _uiState.value = _uiState.value.copy(searchQuery = query)
-        searchInHistory(query)
-    }
+    fun loadMore() = pager.loadMore()
 
-    private fun searchInHistory(query: String) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isSearchLoading = true)
-            repository.searchHistory(keyword = query)
-                .onSuccess { list ->
-                    _uiState.value = _uiState.value.copy(
-                        searchResults = list.map { it.toHistoryItem() },
-                        isSearchLoading = false
-                    )
-                }
-                .onFailure { e ->
-                    Log.e(BilibiliApp.TAG, "searchInHistory error: ${e.message}")
-                    _uiState.value = _uiState.value.copy(
-                        isSearchLoading = false,
-                        error = e.message ?: "搜索失败"
-                    )
-                }
-        }
-    }
+    fun setSearchQuery(query: String) = pager.setSearchQuery(query)
 
     private fun HistorySearchItem.toHistoryItem() = HistoryItem(
         bvid = history?.bvid ?: "",
@@ -128,4 +59,75 @@ class HistoryViewModel(
         page = history?.let { HistoryPage(page = it.page, part = it.part) },
         videos = videos
     )
+}
+
+internal class HistoryPager(
+    scope: CoroutineScope,
+    private val debounceMillis: Long = 300L,
+    private val loadPage: suspend (String, Int) -> Result<List<HistoryItem>>
+) {
+    private val _uiState = MutableStateFlow(HistoryUiState())
+    val uiState: StateFlow<HistoryUiState> = _uiState.asStateFlow()
+
+    private val pages = QueryRunner(scope)
+    private var normalHistory: HistoryUiState? = null
+
+    fun loadHistory() {
+        if (_uiState.value.searchQuery.isNotBlank()) return
+        _uiState.value = HistoryUiState(isLoading = true)
+        requestPage(1)
+    }
+
+    fun loadMore() {
+        val state = _uiState.value
+        if (state.isLoading || state.isLoadingMore || !state.hasMore) return
+        _uiState.value = state.copy(isLoadingMore = true, error = null)
+        requestPage(state.currentPage + 1)
+    }
+
+    fun setSearchQuery(query: String) {
+        val state = _uiState.value
+        if (query.isBlank()) {
+            if (state.searchQuery.isBlank()) return
+            pages.cancel()
+            val previous = normalHistory
+            normalHistory = null
+            if (previous == null) {
+                // 首屏未完成就开始搜索时，旧首屏请求已被取消，需重新请求。
+                _uiState.value = HistoryUiState()
+                loadHistory()
+            } else {
+                _uiState.value = previous
+            }
+            return
+        }
+        if (state.searchQuery.isBlank() && !state.isLoading) {
+            normalHistory = state.copy(isLoadingMore = false)
+        }
+        _uiState.value = HistoryUiState(searchQuery = query, isLoading = true)
+        requestPage(1)
+    }
+
+    private fun requestPage(page: Int) {
+        val state = _uiState.value
+        val keyword = state.searchQuery.trim()
+        pages.submit(fetch = {
+            if (page == 1 && keyword.isNotEmpty()) delay(debounceMillis)
+            loadPage(keyword, page)
+        }) { response ->
+            val settled = state.copy(isLoading = false, isLoadingMore = false)
+            _uiState.value = response.fold(
+                onSuccess = { items ->
+                    val merged = (state.items + items).distinctBy { it.bvid to it.viewAt }
+                    // 搜索接口没有可靠的总页数，返回空页或重复页时停止。
+                    settled.copy(
+                        items = merged,
+                        currentPage = page,
+                        hasMore = merged.size > state.items.size && (keyword.isNotEmpty() || items.size >= 20)
+                    )
+                },
+                onFailure = { settled.copy(error = it.message ?: "加载失败") }
+            )
+        }
+    }
 }

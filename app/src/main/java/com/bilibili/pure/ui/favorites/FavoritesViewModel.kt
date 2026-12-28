@@ -1,14 +1,15 @@
 package com.bilibili.pure.ui.favorites
 
-import android.app.Application
 import android.util.Log
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bilibili.pure.BilibiliApp
+import com.bilibili.pure.data.api.BilibiliApi
 import com.bilibili.pure.data.fav.extractFolderCovers
 import com.bilibili.pure.data.model.FavFolder
 import com.bilibili.pure.data.model.FavResourceItem
-import com.bilibili.pure.data.repository.BilibiliRepository
+import com.bilibili.pure.data.repository.FavoriteRepository
+import com.bilibili.pure.ui.common.QueryRunner
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -83,16 +84,15 @@ internal fun toggleSelected(selected: Set<Long>, id: Long): Set<Long> =
 internal fun nextSelectAll(selected: Set<Long>, allIds: List<Long>): Set<Long> =
     if (selected.containsAll(allIds) && allIds.isNotEmpty()) emptySet() else allIds.toSet()
 
-class FavoritesViewModel(application: Application) : AndroidViewModel(application) {
+class FavoritesViewModel : ViewModel() {
 
-    private val repository = BilibiliRepository()
+    private val repository = FavoriteRepository()
+    private val resourcePages = QueryRunner(viewModelScope)
     private val _uiState = MutableStateFlow(FavoritesUiState())
     val uiState: StateFlow<FavoritesUiState> = _uiState.asStateFlow()
 
-    private val prefs = application.getSharedPreferences("bili_prefs", 0)
-
     fun loadFolders() {
-        val uid = prefs.getString("dede_userid", null)?.toLongOrNull() ?: return
+        val uid = BilibiliApi.parseSelfMid() ?: return
         if (!shouldLoadFolders(_uiState.value.folders)) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoadingFolders = true, error = null)
@@ -156,7 +156,12 @@ class FavoritesViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun backToFolders() {
+        resourcePages.cancel()
         _uiState.value = _uiState.value.copy(
+            error = null,
+            isLoadingResources = false,
+            isLoadingMore = false,
+            hasMore = false,
             selectedFolderId = null,
             selectedFolderTitle = "",
             resources = emptyList(),
@@ -167,28 +172,29 @@ class FavoritesViewModel(application: Application) : AndroidViewModel(applicatio
     fun loadMore() {
         val state = _uiState.value
         val folderId = state.selectedFolderId ?: return
-        if (state.isLoadingMore || !state.hasMore) return
+        if (state.isLoadingResources || state.isLoadingMore || !state.hasMore) return
         val nextPage = state.currentPage + 1
         loadResources(folderId, page = nextPage)
     }
 
     private fun loadResources(mediaId: Long, page: Int) {
         val keyword = _uiState.value.searchKeyword
-        viewModelScope.launch {
-            if (page == 1) {
-                _uiState.value = _uiState.value.copy(isLoadingResources = true)
-            } else {
-                _uiState.value = _uiState.value.copy(isLoadingMore = true)
-            }
+        _uiState.value = _uiState.value.copy(
+            isLoadingResources = page == 1, isLoadingMore = page > 1, error = null
+        )
+        resourcePages.submit(fetch = {
             repository.getFavResources(mediaId, page = page, keyword = keyword)
+        }) { response ->
+            response
                 .onSuccess { (resources, hasMore) ->
                     val current = _uiState.value
+                    val merged = (current.resources + resources).distinctBy { it.id }
                     _uiState.value = current.copy(
-                        resources = if (page == 1) resources else current.resources + resources,
+                        resources = merged,
                         isLoadingResources = false,
                         isLoadingMore = false,
                         currentPage = page,
-                        hasMore = hasMore
+                        hasMore = hasMore && merged.size > current.resources.size
                     )
                 }
                 .onFailure { e ->

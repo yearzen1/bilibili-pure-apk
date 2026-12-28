@@ -1,7 +1,6 @@
 package com.bilibili.pure.ui.login
 
 import android.annotation.SuppressLint
-import android.graphics.Bitmap
 import android.util.Log
 import android.webkit.JsPromptResult
 import android.webkit.WebChromeClient
@@ -73,7 +72,6 @@ fun GeetestCaptcha(
             ) {
                 AndroidView(
                     factory = { ctx ->
-                        Log.d(TAG, "GeetestCaptcha: creating WebView, gt=$gt challenge=${challenge.take(20)}")
                         WebView(ctx).apply {
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
@@ -84,7 +82,6 @@ fun GeetestCaptcha(
 
                             webChromeClient = object : WebChromeClient() {
                                 override fun onConsoleMessage(consoleMessage: android.webkit.ConsoleMessage?): Boolean {
-                                    Log.d(TAG, "Geetest JS: ${consoleMessage?.message()} [${consoleMessage?.sourceId()}:${consoleMessage?.lineNumber()}]")
                                     return true
                                 }
                                 override fun onJsPrompt(
@@ -94,13 +91,11 @@ fun GeetestCaptcha(
                                     defaultValue: String?,
                                     result: JsPromptResult?
                                 ): Boolean {
-                                    Log.d(TAG, "Geetest onJsPrompt: $message")
                                     if (message != null && !resultHandled) {
                                         val colonIndex = message.indexOf(':')
                                         if (colonIndex > 0) {
                                             val type = message.substring(0, colonIndex)
                                             val jsonStr = message.substring(colonIndex + 1)
-                                            Log.d(TAG, "Geetest type=$type json=${jsonStr.take(100)}")
                                             when (type) {
                                                 "success" -> {
                                                     try {
@@ -110,20 +105,16 @@ fun GeetestCaptcha(
                                                         val seccode = json.optString("geetest_seccode", "")
                                                         if (gChallenge.isNotEmpty() && validate.isNotEmpty() && seccode.isNotEmpty()) {
                                                             resultHandled = true
-                                                            Log.d(TAG, "Geetest SUCCESS: challenge=${gChallenge.take(20)} validate=${validate.take(30)} seccode=${seccode.take(30)}")
                                                             onResult(GeetestResult(gChallenge, validate, seccode))
                                                         } else {
-                                                            Log.e(TAG, "Geetest: empty geetest fields $jsonStr")
+                                                            Log.e(TAG, "Geetest: missing fields")
                                                         }
                                                     } catch (e: Exception) {
-                                                        Log.e(TAG, "Geetest parse error: $jsonStr", e)
+                                                        Log.e(TAG, "Geetest parse error")
                                                     }
                                                 }
                                                 "error" -> {
-                                                    Log.e(TAG, "Geetest error from JS: $jsonStr")
-                                                }
-                                                "close" -> {
-                                                    Log.d(TAG, "Geetest closed by user")
+                                                    Log.e(TAG, "Geetest error")
                                                 }
                                             }
                                         }
@@ -134,17 +125,9 @@ fun GeetestCaptcha(
                             }
 
                             webViewClient = object : WebViewClient() {
-                                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                    Log.d(TAG, "Geetest page started: $url")
-                                }
-                                override fun onPageFinished(view: WebView?, url: String?) {
-                                    Log.d(TAG, "Geetest page finished: $url")
-                                }
                                 override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                                     val code = error?.errorCode ?: 0
-                                    val desc = error?.description?.toString() ?: "unknown"
-                                    val failingUrl = request?.url?.toString() ?: "unknown"
-                                    Log.e(TAG, "Geetest WebView error: code=$code desc=$desc url=$failingUrl")
+                                    Log.e(TAG, "Geetest WebView error: code=$code")
                                 }
                             }
 
@@ -212,7 +195,6 @@ fun GeetestCaptcha(
                             """.trimIndent()
 
                             loadDataWithBaseURL("https://www.bilibili.com", html, "text/html", "UTF-8", null)
-                            Log.d(TAG, "Geetest: loadDataWithBaseURL called")
                         }
                     },
                     modifier = Modifier.fillMaxSize()

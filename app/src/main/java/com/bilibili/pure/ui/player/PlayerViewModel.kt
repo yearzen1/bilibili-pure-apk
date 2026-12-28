@@ -6,19 +6,14 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bilibili.pure.BilibiliApp
-import com.bilibili.pure.data.api.BilibiliApi
 import com.bilibili.pure.data.danmaku.DanmakuFileCodec
-import com.bilibili.pure.data.local.PendingReportLogic
-import com.bilibili.pure.data.local.PendingReportManager
 import com.bilibili.pure.data.local.PlaybackProgressManager
-import com.bilibili.pure.data.local.QueueAction
 import com.bilibili.pure.data.local.SubtitlePreference
 import com.bilibili.pure.data.local.SubtitlePreferenceManager
 import com.bilibili.pure.data.model.*
 import com.bilibili.pure.data.download.DownloadManager
-import com.bilibili.pure.data.repository.BilibiliRepository
+import com.bilibili.pure.data.repository.PlaybackRepository
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -54,22 +49,20 @@ data class PlayerUiState(
 )
 
 class PlayerViewModel(
-    private val repository: BilibiliRepository = BilibiliRepository(),
+    private val repository: PlaybackRepository = PlaybackRepository(),
     private val playbackProgressManager: PlaybackProgressManager = PlaybackProgressManager(
         BilibiliApp.instance.getSharedPreferences("bili_prefs", Context.MODE_PRIVATE)
     ),
     private val subtitlePreferenceManager: SubtitlePreferenceManager = SubtitlePreferenceManager(
         BilibiliApp.instance.getSharedPreferences("bili_prefs", Context.MODE_PRIVATE)
     ),
-    private val pendingReportManager: PendingReportManager = PendingReportManager(
-        BilibiliApp.instance.getSharedPreferences("bili_prefs", Context.MODE_PRIVATE)
-    )
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
-    private var cachedDashData: DashData? = null
+    private val requests = PlaybackRequests()
+    private var qualities: VideoQualities? = null
 
     /** 进度条缩略图按 cid 缓存，切换画质不重复请求。 */
     private val videoShotCache = mutableMapOf<Long, VideoShot>()
@@ -81,205 +74,108 @@ class PlayerViewModel(
     private val danmakuLoading = mutableSetOf<Pair<Long, Int>>()
 
     init {
-        viewModelScope.launch { repository.flushPendingReports(pendingReportManager) }
+        BilibiliApp.instance.flushProgress()
     }
 
     fun load(bvid: String, cid: Long? = null, source: PlaybackSource = PlaybackSource.ONLINE) {
         Log.d(BilibiliApp.TAG, "PlayerVM: load bvid=$bvid cid=$cid source=$source")
+        val request = requests.beginEpisode()
+        qualities = null
+        _uiState.value = PlayerUiState()
         _danmakuSegments.value = emptyMap()
-        // 本地会话大量读写文件（字幕 sidecar、弹幕 JSON），整体放到 IO 线程。
-        viewModelScope.launch(
-            if (source == PlaybackSource.LOCAL) Dispatchers.IO else Dispatchers.Main
-        ) {
+        viewModelScope.launch {
             if (source == PlaybackSource.LOCAL) {
-                // 下载会话：只查「已完成」的下载记录，离线可活；不碰网络
-                val completed = DownloadManager.getInstance(BilibiliApp.instance)
-                    .getDownloads()
-                    .filter { it.bvid == bvid && it.status == DownloadInfo.STATUS_COMPLETED }
-                    .sortedBy { it.page }
-                if (completed.isEmpty()) {
+                val completed = withContext(Dispatchers.IO) {
+                    DownloadManager.getInstance(BilibiliApp.instance).getDownloads()
+                        .filter { it.bvid == bvid && it.status == DownloadInfo.STATUS_COMPLETED }
+                        .sortedBy { it.page }
+                }
+                if (!requests.acceptsEpisode(request)) return@launch
+                val current = if (cid == null) completed.firstOrNull() else completed.find { it.cid == cid }
+                if (current == null) {
                     _uiState.value = PlayerUiState(isLoading = false, error = "未找到本地下载")
                     return@launch
                 }
-                val pages = completed.map { VideoPage(cid = it.cid, page = it.page, part = it.part, duration = 0) }
-                val current = completed.find { it.cid == cid } ?: completed.first()
-                val currentPage = pages.find { it.cid == current.cid } ?: pages.first()
-                val localFiles = completed.associate { it.cid to it.filePath }
-
-                // Load local subtitles
-                val videoFile = java.io.File(current.filePath)
-                val (subTracks, subCuesMap) = readLocalSubtitles(videoFile)
-
-                val localDanmaku = DanmakuFileCodec.readFrom(videoFile)
-                _danmakuSegments.value = localDanmaku
-                if (localDanmaku.isNotEmpty()) {
-                    Log.d(
-                        BilibiliApp.TAG,
-                        "LOCAL danmaku loaded: ${localDanmaku.size} segments, " +
-                            "${localDanmaku.values.sumOf { it.size }} items"
-                    )
-                }
-
-                val aid = current.aid
-                val resumeMs = (playbackProgressManager.load(aid, current.cid) ?: 0L) * 1000L
-
-                val savedSub = subtitlePreferenceManager.load(aid, current.cid)
-                Log.d(BilibiliApp.TAG, "LOCAL load: aid=$aid cid=${current.cid} resumeMs=$resumeMs savedSub=${savedSub?.let { "lan=${it.lan} en=${it.enabled} offX=${it.offsetX} offY=${it.offsetY}" } ?: "null"}")
-                var enabled = false
-                var currentSub: SubtitleTrack? = null
-                var cues = emptyList<SubtitleCue>()
-                if (savedSub != null && savedSub.enabled && savedSub.lan.isNotBlank()) {
-                    val matched = subTracks.find { it.lan == savedSub.lan }
-                    if (matched != null) {
-                        currentSub = matched
-                        enabled = true
-                        cues = subCuesMap[matched.lan] ?: emptyList()
-                    }
-                }
-
+                val pages = completed.map { VideoPage(it.cid, it.page, it.part, 0) }
                 _uiState.value = PlayerUiState(
-                    isLoading = false,
-                    videoUrl = "file://${current.filePath}",
                     pages = pages,
-                    currentPage = currentPage,
-                    title = completed.first().title,
-                    isDash = false,
-                    localFiles = localFiles,
-                    localAid = aid,
-                    availableSubtitles = subTracks,
-                    currentSubtitle = currentSub,
-                    subtitleCues = cues,
-                    subtitleEnabled = enabled,
-                    subtitleOffsetX = savedSub?.offsetX ?: 0f,
-                    subtitleOffsetY = savedSub?.offsetY ?: 0f,
-                    resumePositionMs = resumeMs
+                    title = current.title,
+                    localFiles = completed.associate { it.cid to it.filePath },
+                    localAid = completed.firstOrNull { it.aid != 0L }?.aid ?: 0L
                 )
-                Log.d(BilibiliApp.TAG, "LOCAL load result: enabled=$enabled currentSub=${currentSub?.lan} subtitleEnabled=$enabled subTracks=${subTracks.size}")
-                if (subTracks.isNotEmpty()) {
-                    Log.d(BilibiliApp.TAG, "Local subtitles loaded: ${subTracks.size} tracks")
-                }
+                selectPage(pages.first { it.cid == current.cid })
                 return@launch
             }
 
-            // 在线会话：纯联网，localFiles 留空（不混本地文件）
-            _uiState.value = PlayerUiState(isLoading = true)
-
-            repository.getVideoInfo(bvid)
-                .onSuccess { info ->
-                val pages = info.pages?.ifEmpty {
-                    listOf(VideoPage(info.cid, 1, "", info.pages?.firstOrNull()?.duration ?: 0))
-                } ?: listOf(VideoPage(info.cid, 1, "", 0))
-
-                val firstPage = pages.first()
-
-                val lastPageCid = playbackProgressManager.lastCid(info.aid)
-                val startPage = cid?.let { pages.find { p -> p.cid == cid } }
-                    ?: lastPageCid?.let { pages.find { p -> p.cid == it } }
-                    ?: firstPage
-
-                val resumeMs = (playbackProgressManager.load(info.aid, startPage.cid) ?: 0L) * 1000L
-
-                _uiState.value = _uiState.value.copy(
-                    videoInfo = info,
-                    pages = pages,
-                    currentPage = startPage,
-                    title = info.title,
-                    resumePositionMs = resumeMs,
-                    localFiles = emptyMap()
-                )
-                restoreDanmakuSegments(startPage.cid)
-                Log.d(BilibiliApp.TAG, "PlayerVM: resume aid=${info.aid} -> pageCid=${startPage.cid} resumeMs=${resumeMs}")
-                loadPlayUrlDash(bvid, startPage.cid)
-                loadSubtitles(info.aid, startPage.cid)
-                loadVideoShot(info.aid, startPage.cid)
-            }
-            .onFailure { e ->
-                Log.e(BilibiliApp.TAG, "PlayerVM: load failed", e)
+            val result = repository.getVideoInfo(bvid)
+            if (!requests.acceptsEpisode(request)) return@launch
+            val info = result.getOrElse { e ->
                 _uiState.value = PlayerUiState(isLoading = false, error = e.message ?: "加载失败")
+                return@launch
             }
+            val pages = info.pages.orEmpty().ifEmpty { listOf(VideoPage(info.cid, 1, "", 0)) }
+            val lastCid = playbackProgressManager.lastCid(info.aid)
+            val page = pages.find { it.cid == cid } ?: pages.find { it.cid == lastCid } ?: pages.first()
+            _uiState.value = PlayerUiState(videoInfo = info, pages = pages, title = info.title)
+            selectPage(page)
         }
     }
 
     fun selectPage(page: VideoPage) {
-        // 本地已下载的分 P：直接切本地文件，不联网
-        val localPath = _uiState.value.localFiles[page.cid]
+        val state = _uiState.value
+        val localPath = state.localFiles[page.cid]
+        if (localPath == null && state.videoInfo == null) return
+        val request = requests.beginEpisode()
+        qualities = null
+        val loading = state.loadingEpisode(page)
+        _uiState.value = loading
         if (localPath != null) {
-            Log.d(BilibiliApp.TAG, "PlayerVM: selectPage local page=${page.page} cid=${page.cid}")
-            // 字幕 sidecar 与弹幕 JSON 都在 IO 线程读，避免卡住主线程。
-            viewModelScope.launch(Dispatchers.IO) { selectLocalPage(page, localPath) }
+            _danmakuSegments.value = emptyMap()
+            viewModelScope.launch {
+                val (ready, segments) = withContext(Dispatchers.IO) {
+                    readLocalPage(loading, page, java.io.File(localPath))
+                }
+                if (!requests.acceptsEpisode(request)) return@launch
+                _danmakuSegments.value = segments
+                _uiState.value = ready
+            }
             return
         }
 
-        val info = _uiState.value.videoInfo ?: return
-        val bvid = info.bvid
-        Log.d(BilibiliApp.TAG, "PlayerVM: selectPage page=${page.page} cid=${page.cid} part=${page.part}")
-
-        // Resume this page's own progress (never inherit the previous page's position).
+        val info = state.videoInfo ?: return
         val resumeMs = (playbackProgressManager.load(info.aid, page.cid) ?: 0L) * 1000L
-
-        _uiState.value = _uiState.value.copy(
-            currentPage = page,
-            resumePositionMs = resumeMs,
-            isLoading = true,
-            videoUrl = null,
-            videoShot = null
-        )
+        _uiState.value = loading.copy(resumePositionMs = resumeMs)
         restoreDanmakuSegments(page.cid)
-        loadPlayUrlDash(bvid, page.cid)
+        loadPlayUrlDash(info.bvid, page.cid, request)
+        loadSubtitles(info.aid, page.cid, request)
         loadVideoShot(info.aid, page.cid)
     }
 
-    /** 本地分 P 切换：读取字幕与弹幕 sidecar，然后切到本地文件。运行在 IO 线程。 */
-    private fun selectLocalPage(page: VideoPage, localPath: String) {
-        val videoFile = java.io.File(localPath)
-        val (subTracks, subCuesMap) = readLocalSubtitles(videoFile)
-
-        val downloadManager = DownloadManager.getInstance(BilibiliApp.instance)
-        val downloadInfo = downloadManager.getDownloads().find {
-            it.cid == page.cid && it.status == DownloadInfo.STATUS_COMPLETED
+    /** 首次播放和切换本地分 P 共用相同的文件读取流程，结果在主线程校验后发布。 */
+    private fun readLocalPage(
+        state: PlayerUiState,
+        page: VideoPage,
+        videoFile: java.io.File
+    ): Pair<PlayerUiState, Map<Int, List<DanmakuItem>>> {
+        if (!videoFile.isFile) {
+            return state.copy(isLoading = false, error = "本地视频文件不存在") to emptyMap()
         }
-        val aid = downloadInfo?.aid ?: _uiState.value.localAid
-        val resumeMs = (playbackProgressManager.load(aid, page.cid) ?: 0L) * 1000L
-
-        val savedSub = subtitlePreferenceManager.load(aid, page.cid)
-        Log.d(BilibiliApp.TAG, "selectPage LOCAL: aid=$aid cid=${page.cid} resumeMs=$resumeMs savedSub=${savedSub?.let { "lan=${it.lan} en=${it.enabled} offX=${it.offsetX} offY=${it.offsetY}" } ?: "null"}")
-        var enabled = false
-        var currentSub: SubtitleTrack? = null
-        var cues = emptyList<SubtitleCue>()
-        if (savedSub != null && savedSub.enabled && savedSub.lan.isNotBlank()) {
-            val matched = subTracks.find { it.lan == savedSub.lan }
-            if (matched != null) {
-                currentSub = matched
-                enabled = true
-                cues = subCuesMap[matched.lan] ?: emptyList()
-            }
-        }
-
-        _uiState.value = _uiState.value.copy(
-            currentPage = page,
-            videoUrl = "file://$localPath",
-            isDash = false,
+        val (tracks, cues) = readLocalSubtitles(videoFile)
+        val saved = subtitlePreferenceManager.load(state.localAid, page.cid)
+        val current = tracks.find { saved?.enabled == true && it.lan == saved.lan }
+        val resumeMs = (playbackProgressManager.load(state.localAid, page.cid) ?: 0L) * 1000L
+        val ready = state.copy(
+            videoUrl = "file://${videoFile.absolutePath}",
             isLoading = false,
             resumePositionMs = resumeMs,
-            localAid = aid,
-            availableSubtitles = subTracks,
-            currentSubtitle = currentSub,
-            subtitleCues = cues,
-            subtitleEnabled = enabled,
-            subtitleOffsetX = savedSub?.offsetX ?: 0f,
-            subtitleOffsetY = savedSub?.offsetY ?: 0f,
-            videoShot = null
+            availableSubtitles = tracks,
+            currentSubtitle = current,
+            subtitleCues = current?.let { cues[it.lan] }.orEmpty(),
+            subtitleEnabled = current != null,
+            subtitleOffsetX = saved?.offsetX ?: 0f,
+            subtitleOffsetY = saved?.offsetY ?: 0f
         )
-        val localDanmaku = DanmakuFileCodec.readFrom(videoFile)
-        _danmakuSegments.value = localDanmaku
-        if (localDanmaku.isNotEmpty()) {
-            Log.d(
-                BilibiliApp.TAG,
-                "selectPage LOCAL danmaku loaded: ${localDanmaku.size} segments, " +
-                    "${localDanmaku.values.sumOf { it.size }} items"
-            )
-        }
-        Log.d(BilibiliApp.TAG, "selectPage LOCAL result: enabled=$enabled currentSub=${currentSub?.lan} subtitleEnabled=$enabled subTracks=${subTracks.size}")
+        return ready to DanmakuFileCodec.readFrom(videoFile)
     }
 
     /** 本地字幕 sidecar 扫描；只做文件读取，调用方需在 IO 线程执行。 */
@@ -317,23 +213,23 @@ class PlayerViewModel(
         return tracks to cues
     }
 
+    fun playbackFailed() {
+        val state = _uiState.value
+        if (state.videoUrl == null) return
+        requests.beginEpisode()
+        _uiState.value = state.copy(
+            videoUrl = null, error = "播放失败，请检查网络或本地文件后重试"
+        )
+    }
+
     fun selectQuality(quality: QualityOption) {
-        val bvid = _uiState.value.videoInfo?.bvid ?: return
-        val cid = _uiState.value.currentPage?.cid ?: return
-        if (quality.quality == _uiState.value.currentQuality?.quality) return
-        Log.d(BilibiliApp.TAG, "PlayerVM: selectQuality qn=${quality.quality} desc=${quality.description}")
-
-        val dash = cachedDashData ?: return
-        val videoStream = pickVideoStream(dash.video, quality.quality) ?: return
-        val audioStream = dash.audio?.firstOrNull() ?: dash.flac?.audio
-
-        val url = videoStream.getUrl()
-        _uiState.value = _uiState.value.copy(
+        val state = _uiState.value
+        if (state.videoUrl == null || quality == state.currentQuality || quality !in state.availableQualities) return
+        val stream = qualities?.streamFor(quality) ?: return
+        _uiState.value = state.copy(
             currentQuality = quality,
-            videoUrl = url,
-            dashVideo = videoStream,
-            dashAudio = audioStream,
-            isDash = true
+            videoUrl = stream.getUrl(),
+            dashVideo = stream
         )
     }
 
@@ -395,98 +291,37 @@ class PlayerViewModel(
     }
 
     fun reportProgress(aid: Long, cid: Long, progress: Long, duration: Long = 0L) {
-        val loggedIn = BilibiliApi.loginCookies.isNotBlank()
-        if (loggedIn) {
-            viewModelScope.launch {
-                // NonCancellable: exit-time reports must survive viewModelScope cancellation.
-                val result = withContext(NonCancellable) {
-                    repository.reportProgress(aid, cid, progress)
-                }
-                when (PendingReportLogic.queueAction(loggedIn = true, reportSuccess = result.isSuccess)) {
-                    QueueAction.REMOVE -> pendingReportManager.remove(aid, cid)
-                    QueueAction.ADD -> pendingReportManager.add(aid, cid, progress)
-                    QueueAction.NONE -> {}
-                }
-            }
-        }
+        BilibiliApp.instance.reportProgress(aid, cid, progress)
         if (duration > 0) {
             playbackProgressManager.save(aid, cid, progress, duration)
         }
     }
 
-    private fun loadPlayUrlDash(bvid: String, cid: Long) {
+    private fun loadPlayUrlDash(bvid: String, cid: Long, request: Long) {
         viewModelScope.launch {
-            repository.getPlayUrlDash(bvid, cid)
-                .onSuccess { playUrlInfo ->
-                    Log.d(BilibiliApp.TAG, "PlayerVM: dash loaded, accept=${playUrlInfo.accept_quality}")
-                    val dash = playUrlInfo.dash
-                    if (dash != null) {
-                        cachedDashData = dash
-
-                        val qualities = buildQualityList(playUrlInfo)
-                        val defaultQuality = qualities.firstOrNull()
-
-                        val videoStream = defaultQuality?.let { pickVideoStream(dash.video, it.quality) }
-                        val audioStream = dash.audio?.firstOrNull() ?: dash.flac?.audio
-
-                        val videoUrl = videoStream?.getUrl()
-
-                        _uiState.value = _uiState.value.copy(
-                            videoUrl = videoUrl,
-                            availableQualities = qualities,
-                            currentQuality = defaultQuality,
-                            dashVideo = videoStream,
-                            dashAudio = audioStream,
-                            isDash = true,
-                            isLoading = false
-                        )
-                        Log.d(BilibiliApp.TAG, "PlayerVM: default quality=${defaultQuality?.description} videoUrl=${videoUrl?.take(80)}")
-                    } else {
-                        val url = playUrlInfo.durl?.firstOrNull()?.url
-                        if (url != null) {
-                            _uiState.value = _uiState.value.copy(
-                                videoUrl = url,
-                                isDash = false,
-                                isLoading = false
-                            )
-                        } else {
-                            _uiState.value = _uiState.value.copy(
-                                isLoading = false,
-                                error = "无法获取播放链接"
-                            )
-                        }
-                    }
-                }
-                .onFailure { e ->
-                    Log.e(BilibiliApp.TAG, "PlayerVM: loadPlayUrlDash failed", e)
-                    _uiState.value = _uiState.value.copy(isLoading = false, error = e.message ?: "加载播放链接失败")
-                }
+            val result = repository.getPlayUrlDash(bvid, cid)
+            if (!requests.acceptsEpisode(request)) return@launch
+            val info = result.getOrElse { e ->
+                _uiState.value = _uiState.value.copy(isLoading = false, error = e.message ?: "加载播放链接失败")
+                return@launch
+            }
+            val available = VideoQualities(info)
+            val quality = available.options.firstOrNull()
+            val video = quality?.let(available::streamFor)
+            val audio = info.dash?.audio?.firstOrNull() ?: info.dash?.flac?.audio
+            val url = video?.getUrl() ?: info.durl?.firstOrNull()?.url?.takeIf { it.isNotBlank() }
+            qualities = available
+            _uiState.value = _uiState.value.copy(
+                videoUrl = url,
+                availableQualities = available.options,
+                currentQuality = quality,
+                dashVideo = video,
+                dashAudio = audio.takeIf { video != null },
+                isDash = video != null,
+                isLoading = false,
+                error = if (url == null) "无法获取播放链接" else null
+            )
         }
-    }
-
-    private fun buildQualityList(playUrlInfo: PlayUrlInfo): List<QualityOption> {
-        val acceptQuality = playUrlInfo.accept_quality ?: return emptyList()
-        val acceptDesc = playUrlInfo.accept_description ?: return emptyList()
-
-        return acceptQuality.zip(acceptDesc).map { (q, desc) ->
-            QualityOption(quality = q, description = desc)
-        }
-    }
-
-    private fun pickVideoStream(videos: List<DashStream>?, targetQuality: Int): DashStream? {
-        if (videos.isNullOrEmpty()) return null
-
-        val matching = videos.filter { it.id == targetQuality }
-        if (matching.isNotEmpty()) {
-            return matching.minByOrNull { it.bandwidth } ?: matching.first()
-        }
-
-        val lower = videos.filter { it.id < targetQuality }
-        if (lower.isNotEmpty()) {
-            return lower.maxByOrNull { it.id } ?: lower.first()
-        }
-
-        return videos.minByOrNull { it.id }
     }
 
     private fun loadVideoShot(aid: Long, cid: Long) {
@@ -510,10 +345,11 @@ class PlayerViewModel(
         }
     }
 
-    private fun loadSubtitles(aid: Long, cid: Long) {
+    private fun loadSubtitles(aid: Long, cid: Long, request: Long) {
         viewModelScope.launch {
             repository.getSubtitleTracks(aid, cid)
                 .onSuccess { tracks ->
+                    if (!requests.acceptsEpisode(request)) return@onSuccess
                     Log.d(BilibiliApp.TAG, "loadSubtitles: aid=$aid cid=$cid ${tracks.size} tracks")
                     val sortedTracks = tracks.sortedWith(
                         compareBy<SubtitleTrack> { it.type }.thenBy { it.lan }
@@ -542,10 +378,12 @@ class PlayerViewModel(
     }
 
     fun selectSubtitle(track: SubtitleTrack?) {
-        val aid = _uiState.value.videoInfo?.aid ?: _uiState.value.localAid ?: 0L
+        if (track != null && track !in _uiState.value.availableSubtitles) return
+        val aid = _uiState.value.videoInfo?.aid ?: _uiState.value.localAid
         val cid = _uiState.value.currentPage?.cid ?: return
         Log.d(BilibiliApp.TAG, "selectSubtitle: track=${track?.lan} aid=$aid cid=$cid isLocal=${_uiState.value.videoInfo==null}")
 
+        val request = requests.beginSubtitle()
         if (track == null) {
             _uiState.value = _uiState.value.copy(
                 currentSubtitle = null,
@@ -565,6 +403,7 @@ class PlayerViewModel(
 
         _uiState.value = _uiState.value.copy(
             currentSubtitle = track,
+            subtitleCues = emptyList(),
             subtitleEnabled = true
         )
         if (aid != 0L) {
@@ -579,26 +418,28 @@ class PlayerViewModel(
         viewModelScope.launch {
             try {
                 val body = if (track.subtitleUrl.startsWith("/")) {
-                    // Local file
-                    val file = java.io.File(track.subtitleUrl)
-                    if (file.exists()) {
-                        com.google.gson.Gson().fromJson(file.readText(), SubtitleBody::class.java)
-                    } else null
+                    withContext(Dispatchers.IO) {
+                        val file = java.io.File(track.subtitleUrl)
+                        if (file.exists()) {
+                            com.google.gson.Gson().fromJson(file.readText(), SubtitleBody::class.java)
+                        } else null
+                    }
                 } else {
                     repository.getSubtitleContent(track.subtitleUrl).getOrNull()
                 }
-                if (body != null) {
+                if (body != null && requests.acceptsSubtitle(request)) {
                     Log.d(BilibiliApp.TAG, "selectSubtitle: ${body.body.size} cues")
                     _uiState.value = _uiState.value.copy(subtitleCues = body.body)
                 }
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.e(BilibiliApp.TAG, "selectSubtitle failed", e)
             }
         }
     }
 
     fun toggleSubtitle() {
-        val aid = _uiState.value.videoInfo?.aid ?: _uiState.value.localAid ?: return
+        val aid = _uiState.value.videoInfo?.aid ?: _uiState.value.localAid
         val cid = _uiState.value.currentPage?.cid ?: return
         val current = _uiState.value.currentSubtitle
         val enabled = _uiState.value.subtitleEnabled
@@ -628,7 +469,7 @@ class PlayerViewModel(
             subtitleOffsetX = offsetX,
             subtitleOffsetY = offsetY
         )
-        if (aid != null && cid != null && aid != 0L) {
+        if (cid != null && aid != 0L) {
             val current = _uiState.value.currentSubtitle
             subtitlePreferenceManager.save(aid, cid, SubtitlePreference(
                 lan = current?.lan ?: "",

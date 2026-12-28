@@ -11,6 +11,10 @@ import coil.decode.GifDecoder
 import coil.decode.ImageDecoderDecoder
 import com.bilibili.pure.data.api.BilibiliApi
 import com.bilibili.pure.data.download.DownloadManager
+import com.bilibili.pure.data.local.PendingReportManager
+import com.bilibili.pure.data.local.ProgressSync
+import com.bilibili.pure.data.local.SessionStore
+import com.bilibili.pure.data.repository.HistoryRepository
 import com.bilibili.pure.data.local.AppSettings
 import com.bilibili.pure.data.local.WifiMonitor
 import kotlinx.coroutines.CoroutineScope
@@ -20,6 +24,25 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 class BilibiliApp : Application(), ImageLoaderFactory {
+
+    val sessions by lazy { SessionStore(getSharedPreferences("bili_prefs", MODE_PRIVATE)) }
+
+    private val progress by lazy {
+        val queue = PendingReportManager(getSharedPreferences("bili_prefs", MODE_PRIVATE))
+        val repository = HistoryRepository()
+        ProgressSync({ sessions.current }, queue::all, queue::add, queue::remove) { session, aid, cid, seconds ->
+            repository.reportProgress(session, aid, cid, seconds).isSuccess
+        }
+    }
+
+    // 退出播放页时仍需发送最后一次进度，生命周期归应用所有。
+    fun reportProgress(aid: Long, cid: Long, seconds: Long) {
+        appScope.launch(Dispatchers.Main.immediate) { progress.report(aid, cid, seconds) }
+    }
+
+    fun flushProgress() {
+        appScope.launch(Dispatchers.Main.immediate) { progress.flush() }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -31,18 +54,11 @@ class BilibiliApp : Application(), ImageLoaderFactory {
         }
         BilibiliApi.buvid3 = prefs.getString("buvid3", "")!!
         BilibiliApi.activateBuvidIfNeeded(appScope)
-        val sessdata = prefs.getString("sessdata", null)
-        val biliJct = prefs.getString("bili_jct", null)
-        val dedeUserId = prefs.getString("dede_userid", null)
-        if (!sessdata.isNullOrEmpty() && !biliJct.isNullOrEmpty() && !dedeUserId.isNullOrEmpty()) {
-            BilibiliApi.setLoginCookies(sessdata, biliJct, dedeUserId)
-            Log.d(TAG, "Restored login session for UID=$dedeUserId")
-        }
         Log.d(TAG, "App started")
         WifiMonitor.start(this)
         appScope.launch {
             WifiMonitor.wifiLost.collect {
-                DownloadManager.getInstance(this@BilibiliApp).pauseForWifi()
+                if (AppSettings.wifiOnlyDownload) DownloadManager.getInstance(this@BilibiliApp).pauseForWifi()
             }
         }
     }

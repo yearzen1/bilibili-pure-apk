@@ -82,15 +82,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
-import com.bilibili.pure.data.api.BilibiliApi
-import com.bilibili.pure.data.download.DownloadManager
 import com.bilibili.pure.data.local.AppSettings
-import com.bilibili.pure.data.model.DownloadInfo
 import com.bilibili.pure.data.model.QualityOption
 import com.bilibili.pure.data.model.PlayUrlInfo
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 private fun fullResPic(url: String): String = fixPic(url).substringBefore("@")
 
@@ -125,7 +120,7 @@ fun DetailScreen(
     var availableQualities by remember { mutableStateOf<List<QualityOption>>(emptyList()) }
     var isLoadingQualities by remember { mutableStateOf(false) }
     var confirmMobilePlay by remember { mutableStateOf(false) }
-    var confirmMobileDownload by remember { mutableStateOf(false) }
+    var pendingMobileDownload by remember { mutableStateOf<(() -> Unit)?>(null) }
     var showUnfollowConfirm by remember { mutableStateOf(false) }
     var showMultiPDialog by remember { mutableStateOf(false) }
     var multiPQualities by remember { mutableStateOf<List<QualityOption>>(emptyList()) }
@@ -133,75 +128,40 @@ fun DetailScreen(
     var multiPSelectedPages by remember { mutableStateOf<Set<Int>>(emptySet()) }
 
     fun startDownloadFlow() {
-        val dm = DownloadManager.getInstance(context)
-        val videoInfo = uiState.videoInfo ?: return
-        val pages = videoInfo.pages
-
-        if (pages != null && pages.size > 1) {
-            showMultiPDialog = true
-            multiPSelectedPages = emptySet()
-            multiPSelectedQuality = null
-            scope.launch {
-                try {
-                    val api = BilibiliApi.create()
-                    val response = withContext(Dispatchers.IO) {
-                        api.getPlayUrlDash(bvid = bvid, cid = pages.first().cid)
-                    }
-                    if (response.code == 0) {
-                        val info = response.data
-                        val qualities = info?.accept_quality?.zip(info.accept_description ?: emptyList()) { q, desc ->
-                            QualityOption(quality = q, description = desc)
-                        } ?: emptyList()
-                        multiPQualities = qualities
-                        multiPSelectedQuality = qualities.firstOrNull()
-                    } else {
-                        Toast.makeText(context, "获取画质信息失败", Toast.LENGTH_SHORT).show()
-                        showMultiPDialog = false
-                    }
-                } catch (e: Exception) {
-                    Toast.makeText(context, "获取画质信息失败: ${e.message}", Toast.LENGTH_SHORT).show()
-                    showMultiPDialog = false
-                }
-            }
-            return
-        }
-
-        val existing = dm.getDownload("${bvid}_${videoInfo.cid}")
-        if (existing != null) {
-            val msg = when (existing.status) {
-                DownloadInfo.STATUS_COMPLETED -> "该视频已下载，可在“我的下载”中查看"
-                DownloadInfo.STATUS_DOWNLOADING,
-                DownloadInfo.STATUS_PENDING -> "正在下载中，请稍候"
-                DownloadInfo.STATUS_PAUSED -> "下载已暂停，请到“我的下载”继续"
-                DownloadInfo.STATUS_FAILED -> "上次下载失败，请到“我的下载”重试"
-                else -> "该视频已在下载列表中"
-            }
-            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-            return
-        }
+        if (isLoadingQualities) return
+        val video = uiState.videoInfo ?: return
+        isLoadingQualities = true
         scope.launch {
-            isLoadingQualities = true
             try {
-                val api = BilibiliApi.create()
-                val response = withContext(Dispatchers.IO) {
-                    api.getPlayUrlDash(bvid = bvid, cid = videoInfo.cid)
+                viewModel.downloads.prepare(video).onSuccess { options ->
+                    if (video.pages.orEmpty().size > 1) {
+                        multiPSelectedPages = emptySet()
+                        multiPQualities = options
+                        multiPSelectedQuality = options.first()
+                        showMultiPDialog = true
+                    } else {
+                        availableQualities = options
+                        showQualityDialog = true
+                    }
+                }.onFailure {
+                    Toast.makeText(context, it.message ?: "获取画质信息失败", Toast.LENGTH_SHORT).show()
                 }
-                if (response.code == 0) {
-                    val info = response.data
-                    val qualities = info?.accept_quality?.zip(info.accept_description ?: emptyList()) { q, desc ->
-                        QualityOption(quality = q, description = desc)
-                    } ?: emptyList()
-                    availableQualities = qualities
-                    showQualityDialog = qualities.isNotEmpty()
-                } else {
-                    Toast.makeText(context, "获取画质信息失败", Toast.LENGTH_SHORT).show()
-                }
-            } catch (e: Exception) {
-                Toast.makeText(context, "获取画质信息失败: ${e.message}", Toast.LENGTH_SHORT).show()
             } finally {
                 isLoadingQualities = false
             }
         }
+    }
+
+    fun submitDownload(quality: QualityOption, pages: List<VideoPage>? = null) {
+        val video = uiState.videoInfo ?: return
+        val submit = {
+            val message = viewModel.downloads.submit(video, quality, pages)
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+        // 选择画质期间网络可能已切换，授权仅用于本次提交。
+        if (AppSettings.wifiOnlyDownload && !AppSettings.isWifiConnected(context)) {
+            pendingMobileDownload = submit
+        } else submit()
     }
 
     LaunchedEffect(Unit) {
@@ -242,6 +202,7 @@ fun DetailScreen(
             expandedReplies = uiState.expandedReplies,
             onToggleReplies = { rpid -> uiState.videoInfo?.let { viewModel.toggleReplies(it.aid, rpid) } },
             loadingMore = uiState.loadingMore,
+            commentPageFailed = uiState.commentPageFailed,
             hasMoreComments = uiState.hasMoreComments,
             onLoadMoreComments = { uiState.videoInfo?.let { viewModel.loadMoreComments(it.aid) } },
             pinnedComments = uiState.pinnedComments,
@@ -265,13 +226,7 @@ fun DetailScreen(
                     FollowAction.ConfirmUnfollow -> showUnfollowConfirm = true
                 }
             },
-            onDownload = {
-                if (AppSettings.wifiOnlyDownload && !AppSettings.isWifiConnected(context)) {
-                    confirmMobileDownload = true
-                } else {
-                    startDownloadFlow()
-                }
-            },
+            onDownload = ::startDownloadFlow,
             ugcSeason = uiState.ugcSeason,
             collectionEpisodes = uiState.collectionEpisodes,
             collectionMeta = uiState.collectionMeta,
@@ -286,44 +241,11 @@ fun DetailScreen(
     }
 
     if (showQualityDialog && uiState.videoInfo != null) {
-        val videoInfo = uiState.videoInfo!!
         QualitySelectionDialog(
             qualities = availableQualities,
             onSelect = { quality ->
                 showQualityDialog = false
-                scope.launch {
-                    try {
-                        val api = BilibiliApi.create()
-                        val response = withContext(Dispatchers.IO) {
-                            api.getPlayUrl(bvid = bvid, cid = videoInfo.cid, qn = quality.quality)
-                        }
-                        if (response.code == 0) {
-                            val url = response.data?.durl?.firstOrNull()?.url
-                            if (url != null) {
-                                DownloadManager.getInstance(context).startDownload(
-                                    bvid = bvid,
-                                    cid = videoInfo.cid,
-                                    title = videoInfo.title,
-                                    cover = videoInfo.pic,
-                                    quality = quality.quality,
-                                    qualityDesc = quality.description,
-                                    url = url,
-                                    overrideWifiOnly = true,
-                                    aid = videoInfo.aid,
-                                    durationSec = videoInfo.pages
-                                        ?.find { it.cid == videoInfo.cid }?.duration ?: 0L
-                                )
-                                Toast.makeText(context, "开始下载: ${videoInfo.title}", Toast.LENGTH_SHORT).show()
-                            } else {
-                                Toast.makeText(context, "获取下载链接失败", Toast.LENGTH_SHORT).show()
-                            }
-                        } else {
-                            Toast.makeText(context, "获取下载链接失败", Toast.LENGTH_SHORT).show()
-                        }
-                    } catch (e: Exception) {
-                        Toast.makeText(context, "下载失败: ${e.message}", Toast.LENGTH_SHORT).show()
-                    }
-                }
+                submitDownload(quality)
             },
             onDismiss = { showQualityDialog = false }
         )
@@ -360,28 +282,7 @@ fun DetailScreen(
                 Log.d(BilibiliApp.TAG, "Batch download confirm: totalPages=${pages.size}, selectedPages=${selected.size}, selected=${selected.map { it.page }}")
                 if (selected.isEmpty()) return@PageSelectionDialog
                 showMultiPDialog = false
-                val queued = DownloadManager.getInstance(context).startBatchDownload(
-                    bvid = bvid,
-                    videoTitle = videoInfo.title,
-                    cover = videoInfo.pic,
-                    pages = selected.map {
-                        DownloadManager.BatchPageInfo(
-                            cid = it.cid,
-                            page = it.page,
-                            part = it.part,
-                            aid = videoInfo.aid,
-                            durationSec = it.duration
-                        )
-                    },
-                    quality = quality.quality,
-                    qualityDesc = quality.description
-                )
-                val message = if (queued == selected.size) {
-                    "已加入下载队列: ${queued} 个分P"
-                } else {
-                    "已加入 $queued 个分P，跳过 ${selected.size - queued} 个"
-                }
-                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                submitDownload(quality, selected)
             },
             onDismiss = { showMultiPDialog = false }
         )
@@ -408,21 +309,21 @@ fun DetailScreen(
         )
     }
 
-    if (confirmMobileDownload) {
+    pendingMobileDownload?.let { submit ->
         AlertDialog(
-            onDismissRequest = { confirmMobileDownload = false },
+            onDismissRequest = { pendingMobileDownload = null },
             title = { Text("移动网络下载") },
             text = { Text("当前为移动网络，下载将消耗流量，是否继续？") },
             confirmButton = {
                 TextButton(onClick = {
-                    confirmMobileDownload = false
-                    startDownloadFlow()
+                    pendingMobileDownload = null
+                    submit()
                 }) {
                     Text("继续")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmMobileDownload = false }) {
+                TextButton(onClick = { pendingMobileDownload = null }) {
                     Text("取消")
                 }
             }
@@ -747,6 +648,7 @@ private fun DetailContent(
     expandedReplies: Set<Long> = emptySet(),
     onToggleReplies: (rpid: Long) -> Unit = {},
     loadingMore: Boolean = false,
+    commentPageFailed: Boolean = false,
     hasMoreComments: Boolean = true,
     onLoadMoreComments: () -> Unit = {},
     pinnedComments: List<com.bilibili.pure.data.model.CommentItem> = emptyList(),
@@ -789,8 +691,8 @@ private fun DetailContent(
         }
     }
 
-    LaunchedEffect(nearBottom, hasMoreComments, loadingMore, comments) {
-        if (nearBottom && hasMoreComments && !loadingMore && comments != null) {
+    LaunchedEffect(commentPageFailed, nearBottom, hasMoreComments, loadingMore, comments) {
+        if (!commentPageFailed && nearBottom && hasMoreComments && !loadingMore && comments != null) {
             delay(500)
             if (hasMoreComments && !loadingMore) {
                 onLoadMoreComments()

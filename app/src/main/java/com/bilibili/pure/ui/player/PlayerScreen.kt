@@ -90,7 +90,7 @@ fun PlayerScreen(
     var hasAudioTracks by remember { mutableStateOf(false) }
     var isPlayWhenReady by remember { mutableStateOf(true) }
     var playbackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
-    var lastPreparedCid by remember { mutableStateOf<Long?>(null) }
+    var boundEpisode by remember { mutableStateOf<BoundEpisode?>(null) }
     var isWifi by remember { mutableStateOf(AppSettings.isWifiConnected(context)) }
 
     LaunchedEffect(bvid, startCid, source) {
@@ -129,6 +129,16 @@ fun PlayerScreen(
         }
     }
 
+    fun Player.reportBoundPosition() {
+        val bound = boundEpisode ?: return
+        if (bound.aid == 0L || currentPosition <= 0) return
+        vm.reportProgress(
+            bound.aid, bound.cid,
+            (currentPosition / 1000).coerceAtLeast(1),
+            (duration / 1000).coerceAtLeast(0)
+        )
+    }
+
     val player = remember {
         ExoPlayer.Builder(context).build().apply {
             playWhenReady = true
@@ -147,21 +157,14 @@ fun PlayerScreen(
 
                     if (state == Player.STATE_ENDED) {
                         val st = vm.uiState.value
-                        if (!st.isLoading) {
+                        if (!st.isLoading && boundEpisode != null && boundEpisode == st.episode) {
                             val currentIdx = st.pages.indexOfFirst { it.cid == st.currentPage?.cid }
                             val nextPage = if (currentIdx in 0 until st.pages.size - 1) {
                                 st.pages[currentIdx + 1]
                             } else {
                                 null
                             }
-                            val aid = st.videoInfo?.aid ?: st.localAid
-                            val cid = st.currentPage?.cid
-                            if (aid != 0L && cid != null && this@apply.currentPosition > 0) {
-                                val progressSec = (this@apply.currentPosition / 1000).coerceAtLeast(1)
-                                val durationSec = (this@apply.duration / 1000).coerceAtLeast(0)
-                                Log.d(BilibiliApp.TAG, "ENDED REPORT: aid=$aid cid=$cid pos=$progressSec dur=$durationSec nextPage=${nextPage?.page} isLocal=${st.videoInfo==null}")
-                                vm.reportProgress(aid, cid, progressSec, durationSec)
-                            }
+                            this@apply.reportBoundPosition()
                             if (nextPage != null) {
                                 vm.selectPage(nextPage)
                             }
@@ -170,7 +173,11 @@ fun PlayerScreen(
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
-                    Log.e(BilibiliApp.TAG, "Player: error=${error.message}", error)
+                    Log.e(BilibiliApp.TAG, "Player: ${error.errorCodeName}")
+                    if (boundEpisode != null && boundEpisode == vm.uiState.value.episode) {
+                        this@apply.reportBoundPosition()
+                        vm.playbackFailed()
+                    }
                 }
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -193,14 +200,31 @@ fun PlayerScreen(
 
     val speedCtl = remember { SpeedController(player) }
 
-    val pausedByWifi = remember { mutableStateOf(false) }
+    // 从详情页直接用流量进入时，用户已经确认。之后每次离开 WiFi 都要重新授权。
+    var mobileApproved by remember { mutableStateOf(!isWifi) }
+    var pausedByWifi by remember { mutableStateOf(false) }
     var confirmMobileResumePlay by remember { mutableStateOf(false) }
+
+    fun togglePlayback() {
+        if (player.isPlaying) {
+            player.pause()
+        } else if (needsPlaybackConfirmation(
+                AppSettings.wifiOnlyPlayback, source == PlaybackSource.LOCAL,
+                AppSettings.isWifiConnected(context), mobileApproved
+            )
+        ) {
+            confirmMobileResumePlay = true
+        } else {
+            player.play()
+        }
+    }
 
     LaunchedEffect(Unit) {
         WifiMonitor.wifiLost.collect {
             isWifi = false
-            if (AppSettings.wifiOnlyPlayback && vm.uiState.value.localFiles.isEmpty() && player.playWhenReady) {
-                pausedByWifi.value = true
+            mobileApproved = false
+            if (AppSettings.wifiOnlyPlayback && source == PlaybackSource.ONLINE && player.playWhenReady) {
+                pausedByWifi = true
                 player.pause()
                 android.widget.Toast.makeText(context, "WiFi已断开，播放已暂停", android.widget.Toast.LENGTH_SHORT).show()
             }
@@ -210,12 +234,10 @@ fun PlayerScreen(
     LaunchedEffect(Unit) {
         WifiMonitor.wifiRestored.collect {
             isWifi = true
-            if (pausedByWifi.value) {
-                val seekMs = player.currentPosition.coerceAtLeast(0)
-                pausedByWifi.value = false
-                if (BuildConfig.DEBUG) Log.d(BilibiliApp.TAG, "PlayerScreen: wifi restored, reloading at ${seekMs}ms")
-                player.setMediaSource(buildMediaSource(vm.uiState.value), seekMs)
-                player.prepare()
+            mobileApproved = false
+            confirmMobileResumePlay = false
+            if (pausedByWifi) {
+                pausedByWifi = false
                 player.play()
                 android.widget.Toast.makeText(context, "WiFi已恢复，继续播放", android.widget.Toast.LENGTH_SHORT).show()
             }
@@ -224,14 +246,7 @@ fun PlayerScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            val aid = uiState.videoInfo?.aid ?: uiState.localAid
-            val cid = uiState.currentPage?.cid
-            if (aid != 0L && cid != null && player.currentPosition > 0) {
-                val progressSec = (player.currentPosition / 1000).coerceAtLeast(1)
-                val durationSec = (player.duration / 1000).coerceAtLeast(0)
-                Log.d(BilibiliApp.TAG, "onDispose REPORT: aid=$aid cid=$cid pos=$progressSec dur=$durationSec isLocal=${uiState.videoInfo==null}")
-                vm.reportProgress(aid, cid, progressSec, durationSec)
-            }
+            player.reportBoundPosition()
             if (BuildConfig.DEBUG) Log.d(BilibiliApp.TAG, "PlayerScreen: releasing player")
             player.run {
                 playWhenReady = false
@@ -253,57 +268,36 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(uiState.videoUrl) {
-        uiState.videoUrl?.let { url ->
-            if (BuildConfig.DEBUG) Log.d(BilibiliApp.TAG, "PlayerScreen: preparing media url=${url.take(80)}... isDash=${uiState.isDash}")
-
-            val pageChanged = lastPreparedCid != uiState.currentPage?.cid
-            val currentPosition = if (pageChanged) {
-                uiState.resumePositionMs
-            } else {
-                player.currentPosition
-            }
-
-            val mediaSource: MediaSource = buildMediaSource(uiState)
-
-            player.setMediaSource(mediaSource)
-            player.prepare()
-            lastPreparedCid = uiState.currentPage?.cid
-
-            if (currentPosition > 0) {
-                val seekMs = currentPosition
-                Log.d(BilibiliApp.TAG, "PlayerScreen: will seek to ${seekMs}ms on ready")
-                val listener = object : Player.Listener {
-                    override fun onPlaybackStateChanged(state: Int) {
-                        if (state == Player.STATE_READY) {
-                            player.seekTo(seekMs)
-                            player.removeListener(this)
-                        }
-                    }
-                }
-                player.addListener(listener)
-            }
+    val networkBlocked = needsPlaybackConfirmation(
+        AppSettings.wifiOnlyPlayback, source == PlaybackSource.LOCAL, isWifi, mobileApproved
+    )
+    LaunchedEffect(uiState.episode, uiState.videoUrl, networkBlocked) {
+        val episode = uiState.episode
+        if (uiState.videoUrl == null || episode == null) {
+            boundEpisode = null
+            player.stop()
+            player.clearMediaItems()
+            return@LaunchedEffect
         }
+        if (networkBlocked) {
+            // 手动暂停后切换网络也应停止预缓冲。恢复时只重建当前分 P。
+            player.stop()
+            return@LaunchedEffect
+        }
+        val startAt = if (boundEpisode == episode) player.currentPosition else uiState.resumePositionMs
+        player.setMediaSource(buildMediaSource(uiState), startAt.coerceAtLeast(0))
+        boundEpisode = episode
+        player.prepare()
     }
 
-    LaunchedEffect(playing, uiState.videoInfo?.aid, uiState.localAid, uiState.currentPage?.cid) {
-        val aid = uiState.videoInfo?.aid ?: uiState.localAid ?: return@LaunchedEffect
-        val cid = uiState.currentPage?.cid ?: return@LaunchedEffect
-        if (aid == 0L) return@LaunchedEffect
+    LaunchedEffect(playing, boundEpisode) {
         if (playing) {
-            delay(30_000)
             while (true) {
-                val progressSec = (player.currentPosition / 1000).coerceAtLeast(1)
-                val durationSec = (player.duration / 1000).coerceAtLeast(0)
-                Log.d(BilibiliApp.TAG, "periodic REPORT: aid=$aid cid=$cid pos=$progressSec dur=$durationSec playing=$playing isLocal=${uiState.videoInfo==null}")
-                vm.reportProgress(aid, cid, progressSec, durationSec)
                 delay(30_000)
+                player.reportBoundPosition()
             }
-        } else if (player.currentPosition > 0) {
-            val progressSec = (player.currentPosition / 1000).coerceAtLeast(1)
-            val durationSec = (player.duration / 1000).coerceAtLeast(0)
-            Log.d(BilibiliApp.TAG, "pause REPORT: aid=$aid cid=$cid pos=$progressSec dur=$durationSec isLocal=${uiState.videoInfo==null}")
-            vm.reportProgress(aid, cid, progressSec, durationSec)
+        } else if (!player.playWhenReady) {
+            player.reportBoundPosition()
         }
     }
 
@@ -363,8 +357,8 @@ fun PlayerScreen(
                 onSubtitlePositionChanged = { x, y -> vm.updateSubtitlePosition(x, y) },
                 isFullscreen = true,
                 onBack = onBack,
-                isPausedByWifi = { pausedByWifi.value },
-                onMobileResumePlayRequested = { confirmMobileResumePlay = true },
+                onTogglePlayback = { togglePlayback() },
+                onRetry = { vm.load(bvid, uiState.currentPage?.cid ?: startCid, source) },
                 isWifi = isWifi,
                 keepScreenOn = keepScreenOn,
                 isPlaying = playing,
@@ -418,8 +412,8 @@ fun PlayerScreen(
                         onSubtitlePositionChanged = { x, y -> vm.updateSubtitlePosition(x, y) },
                         isFullscreen = false,
                         onBack = onBack,
-                        isPausedByWifi = { pausedByWifi.value },
-                        onMobileResumePlayRequested = { confirmMobileResumePlay = true },
+                        onTogglePlayback = { togglePlayback() },
+                        onRetry = { vm.load(bvid, uiState.currentPage?.cid ?: startCid, source) },
                         isWifi = isWifi,
                         keepScreenOn = keepScreenOn,
                         isPlaying = playing,
@@ -443,11 +437,7 @@ fun PlayerScreen(
                                 selected = selected,
                                 onClick = {
                                     if (!selected) {
-                                        val aid = uiState.videoInfo?.aid
-                                        val cid = uiState.currentPage?.cid
-                                        if (aid != null && cid != null && player.currentPosition > 0) {
-                                            vm.reportProgress(aid, cid, (player.currentPosition / 1000).coerceAtLeast(1), (player.duration / 1000).coerceAtLeast(0))
-                                        }
+                                        player.reportBoundPosition()
                                         vm.selectPage(page)
                                     }
                                 },
@@ -473,7 +463,8 @@ fun PlayerScreen(
             confirmButton = {
                 TextButton(onClick = {
                     confirmMobileResumePlay = false
-                    pausedByWifi.value = false
+                    mobileApproved = true
+                    pausedByWifi = false
                     player.play()
                 }) {
                     Text("继续")
@@ -499,8 +490,8 @@ private fun PlayerContent(
     onSubtitlePositionChanged: (Float, Float) -> Unit,
     isFullscreen: Boolean,
     onBack: () -> Unit = {},
-    isPausedByWifi: () -> Boolean = { false },
-    onMobileResumePlayRequested: () -> Unit = {},
+    onTogglePlayback: () -> Unit,
+    onRetry: () -> Unit,
     isWifi: Boolean = true,
     keepScreenOn: Boolean = false,
     isPlaying: Boolean = false,
@@ -632,9 +623,10 @@ private fun PlayerContent(
                 CircularProgressIndicator()
             }
             uiState.error != null -> {
-                LaunchedEffect(uiState.error) {
-                    android.widget.Toast.makeText(context, uiState.error!!, android.widget.Toast.LENGTH_SHORT).show()
-                    onBack()
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(uiState.error)
+                    Button(onClick = onRetry) { Text("重试") }
+                    TextButton(onClick = onBack) { Text("返回") }
                 }
             }
             uiState.videoUrl != null -> {
@@ -660,11 +652,7 @@ private fun PlayerContent(
 
                             val playPauseId = ctx.resources.getIdentifier("exo_play_pause", "id", ctx.packageName)
                             view.findViewById<View>(playPauseId)?.setOnClickListener {
-                                if (AppSettings.wifiOnlyPlayback && isPausedByWifi() && !AppSettings.isWifiConnected(ctx)) {
-                                    onMobileResumePlayRequested()
-                                } else {
-                                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                                }
+                                onTogglePlayback()
                             }
 
                             view.setControllerVisibilityListener(object : PlayerView.ControllerVisibilityListener {
@@ -737,15 +725,7 @@ private fun PlayerContent(
                                         val from = p.currentPosition
                                         val zone = doubleTapZone(e.x, view.width)
                                         if (zone == DoubleTapZone.PAUSE) {
-                                            if (p.isPlaying) {
-                                                p.pause()
-                                            } else {
-                                                if (AppSettings.wifiOnlyPlayback && isPausedByWifi() && !AppSettings.isWifiConnected(ctx)) {
-                                                    onMobileResumePlayRequested()
-                                                } else {
-                                                    p.play()
-                                                }
-                                            }
+                                            onTogglePlayback()
                                             return true
                                         }
                                         val target = doubleTapTargetMs(from, zone, p.duration)
@@ -1099,7 +1079,7 @@ private fun PlayerContent(
         }
 
         SubtitleOverlay(
-            cues = uiState.subtitleCues,
+            cues = if (uiState.subtitleEnabled) uiState.subtitleCues else emptyList(),
             positionMs = observedPositionMs,
             offsetX = uiState.subtitleOffsetX,
             offsetY = uiState.subtitleOffsetY,

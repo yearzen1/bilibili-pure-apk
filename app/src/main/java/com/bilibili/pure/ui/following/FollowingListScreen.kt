@@ -117,6 +117,7 @@ fun FollowingListScreen(
                 FollowingList(
                     items = uiState.items,
                     loadingMore = uiState.loadingMore,
+                    pageFailed = uiState.pageFailed,
                     hasMore = uiState.items.size < uiState.total,
                     onLoadMore = { viewModel.loadMore() },
                     onUploaderClick = onUploaderClick,
@@ -132,6 +133,7 @@ fun FollowingListScreen(
 private fun FollowingList(
     items: List<FollowingItem>,
     loadingMore: Boolean,
+    pageFailed: Boolean,
     hasMore: Boolean,
     onLoadMore: () -> Unit,
     onUploaderClick: (mid: Long) -> Unit,
@@ -148,8 +150,8 @@ private fun FollowingList(
         }
     }
 
-    LaunchedEffect(nearBottom, hasMore, loadingMore) {
-        if (nearBottom && hasMore && !loadingMore) {
+    LaunchedEffect(nearBottom, hasMore, loadingMore, pageFailed) {
+        if (nearBottom && hasMore && !loadingMore && !pageFailed) {
             delay(500)
             if (hasMore && !loadingMore) {
                 onLoadMore()
@@ -200,7 +202,7 @@ private fun FollowingList(
                 when {
                     loadingMore -> CircularProgressIndicator(Modifier.size(24.dp))
                     hasMore -> TextButton(onClick = onLoadMore) {
-                        Text("加载更多", style = MaterialTheme.typography.bodySmall)
+                        Text(if (pageFailed) "加载失败，点击重试" else "加载更多", style = MaterialTheme.typography.bodySmall)
                     }
                     items.isNotEmpty() -> Text(
                         text = "共 ${items.size} 个关注",

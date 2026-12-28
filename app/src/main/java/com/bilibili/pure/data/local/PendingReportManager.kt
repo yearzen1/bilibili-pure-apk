@@ -10,7 +10,7 @@ import android.content.SharedPreferences
 class PendingReportManager(private val prefs: SharedPreferences) {
 
     companion object {
-        private const val KEY = "pending_reports"
+        internal const val KEY = "pending_reports"
     }
 
     private fun load(): List<PendingReportEntry> =

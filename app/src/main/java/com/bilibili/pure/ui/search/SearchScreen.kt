@@ -52,7 +52,8 @@ fun SearchScreen(
         derivedStateOf {
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
             val totalItems = listState.layoutInfo.totalItemsCount
-            lastVisible >= totalItems - 3 && totalItems > 0 && uiState.hasMore && !uiState.isLoadingMore
+            lastVisible >= totalItems - 3 && totalItems > 0 && uiState.hasMore &&
+                !uiState.isLoadingMore && uiState.error == null
         }
     }
 
@@ -263,7 +264,11 @@ fun SearchScreen(
                                 onClick = { onVideoClick(item.bvid) }
                             )
                         }
-                        if (uiState.isLoadingMore) {
+                        if (uiState.error != null && uiState.hasMore) {
+                            item {
+                                TextButton(onClick = viewModel::loadMore) { Text("加载失败，点击重试") }
+                            }
+                        } else if (uiState.isLoadingMore) {
                             item {
                                 Box(
                                     modifier = Modifier.fillMaxWidth().padding(16.dp),

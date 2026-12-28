@@ -223,8 +223,9 @@ internal fun ChannelBody(
         }
     }
 
-    LaunchedEffect(nearBottom, uiState.hasMore, uiState.loadingMore, uiState.viewMode) {
-        if (uiState.viewMode == ChannelViewMode.VIDEOS && nearBottom && uiState.hasMore && !uiState.loadingMore) {
+    LaunchedEffect(nearBottom, uiState.hasMore, uiState.loadingMore, uiState.viewMode, uiState.pageFailed) {
+        if (uiState.viewMode == ChannelViewMode.VIDEOS && nearBottom && uiState.hasMore &&
+            !uiState.loadingMore && !uiState.pageFailed) {
             delay(500)
             if (uiState.hasMore && !uiState.loadingMore) {
                 onLoadMore()
@@ -289,7 +290,7 @@ internal fun ChannelBody(
                         when {
                             uiState.loadingMore -> CircularProgressIndicator(Modifier.size(24.dp))
                             uiState.hasMore -> TextButton(onClick = onLoadMore) {
-                                Text("加载更多", style = MaterialTheme.typography.bodySmall)
+                                Text(if (uiState.pageFailed) "加载失败，点击重试" else "加载更多", style = MaterialTheme.typography.bodySmall)
                             }
                             uiState.videos.isNotEmpty() -> Text(
                                 text = "已全部加载",
@@ -362,7 +363,7 @@ internal fun ChannelBody(
             }
 
             ChannelViewMode.SEARCH -> {
-                if (uiState.isLoading) {
+                if (uiState.searching) {
                     item(key = "schloading") {
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(Modifier.size(24.dp))

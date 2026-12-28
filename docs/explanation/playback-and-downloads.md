@@ -9,7 +9,7 @@
 | DASH | `fnval=16` | `dash.video[]` / `dash.audio[]` 多码率分离流 + `accept_quality` | 播放 |
 | 渐进式 | `fnval=1` | `durl[]` 单个 MP4 | 下载 |
 
-播放需要「一次拿全清晰度、随时切换」，DASH 正合适：`PlayerViewModel.loadPlayUrlDash()` 保存完整 `PlayUrlInfo`，画质切换时用已有数据重建 `MediaSource`，无需再请求接口（除换清晰度需要新签名的情况）。ExoPlayer 用 `ProgressiveMediaSource` 分别建视频轨与音频轨，再交给 `MergingMediaSource` 合并。
+播放需要「一次拿全清晰度、随时切换」，DASH 正合适：`PlayerViewModel.loadPlayUrlDash()` 用 `VideoQualities` 保留可播放轨道，画质切换时用已有数据重建 `MediaSource`，无需再请求接口（除换清晰度需要新签名的情况）。ExoPlayer 用 `ProgressiveMediaSource` 分别建视频轨与音频轨，再交给 `MergingMediaSource` 合并。
 
 下载需要「一个 URL 直接落盘」，渐进式 MP4 正好；DASH 要额外合并音视频、转封装，成本远高于收益。
 
@@ -23,7 +23,7 @@
 
 - 全屏状态用 Compose state 控制，不新建 Activity，避免旋转重建播放器。
 - 控制栏显隐通过 `setControllerVisibilityListener` 同步返回按钮显示。
-- `LaunchedEffect(uiState.videoUrl)` 准备媒体源；切换分 P 时按 `resumePositionMs` seek，同一分 P 内重载则沿用 `player.currentPosition`。
+- `LaunchedEffect(uiState.episode, uiState.videoUrl, networkBlocked)` 准备媒体源；切换分 P 时按 `resumePositionMs` seek，同一分 P 内重载则沿用 `player.currentPosition`。
 
 ## 手势
 
@@ -44,7 +44,7 @@
 `PlayerControlBar` 负责向 `PlayerView` 控制栏注入按钮与 `PopupMenu`，用状态驱动刷新（`update(...)`），不再用 `findViewWithTag` 查找视图：
 
 - 倍速：`SpeedController` 同时维护「按钮倍速」与「长按临时倍速」，两者独立，松手后恢复按钮倍速。
-- 画质：`buildQualityList()` 由 `accept_quality`/`accept_description` 生成 `QualityOption`，选择后 `selectQuality()` 重建媒体源并 seek 回原进度。
+- 画质：`VideoQualities` 根据实际视频流和服务端标签生成 `QualityOption`，选择后 `selectQuality()` 重建媒体源并 seek 回原进度。
 
 ## 字幕
 
@@ -71,14 +71,14 @@ keepScreenOn = 开关开启 && playWhenReady && 状态 ∉ {IDLE, ENDED}
 ## 下载
 
 ```text
-DownloadManager（OkHttp 流式写文件、暂停/续传、SharedPreferences 元数据）
-   ↑
-DownloadService（前台服务 + 通知，防止后台被杀）
-   ↑
-DownloadQueueCoordinator（多任务排队与并发控制）
+DownloadActions → DownloadManager → DownloadQueueCoordinator
+    → 持久化待处理任务并启动 DownloadService
+    → PlaybackRepository 解析地址 → TransferPlan 校验响应并写入文件
 ```
 
 - 存储：`getExternalFilesDir("downloads")`，API 29+ 免权限，卸载即清。
+- 新任务使用独立文件名。旧版已完成记录沿用原路径，共用文件保留到最后一个引用删除。重启后原先待处理和下载中的记录转为暂停，由用户恢复。
+- 续传只追加起点和长度匹配的 206 响应。收到完整 200 响应时先验证替换文件，再覆盖原断点。416 触发一次不带 Range 的请求。
 - 下载元数据：封面、标题、画质、总大小、已完成字节。
 - 本地播放：以 `file://` URI 交给同一个 `PlayerScreen`（`PlaybackSource.LOCAL`），因此字幕、倍速、常亮、进度上报逻辑与在线一致。
 - 受「仅 WiFi 下载」设置约束；播放侧对应「仅 WiFi 播放视频」，断网时暂停并 Toast。
@@ -91,10 +91,10 @@ DownloadQueueCoordinator（多任务排队与并发控制）
 | --- | --- |
 | 播放中每 30 秒 | `LaunchedEffect(playing...)` 循环 `delay(30_000)` |
 | 暂停 | `onIsPlayingChanged` 触发 |
-| 退出播放页 | `DisposableEffect.onDispose`，用 `NonCancellable` 防止 ViewModel 取消吞掉请求 |
+| 退出播放页 | `DisposableEffect.onDispose`，由应用作用域发送，避免跟随播放页取消 |
 | 播放结束 / 自动下一 P | `onPlaybackStateChanged(STATE_ENDED)` |
 
-失败不丢数据：`PendingReportManager` 持久化队列（同 `{aid}_{cid}` 去重，上限 20 条），App 启动与进入播放页时 flush；未登录不入队，避免换账号串历史。
+ProgressSync 串行处理上报与补报。当前会话上报失败时，PendingReportManager 按 aid 和 cid 去重，最多保存 20 条。退出或切换账号会清理队列，旧会话返回的结果不再修改队列。
 
 ## 多 P 进度显示
 
@@ -112,11 +112,11 @@ DownloadQueueCoordinator（多任务排队与并发控制）
 
 - 返回 `HistorySearchItem`（`title`/`cover`/`author_name`/`author_face`/`history.bvid`），结构与历史列表接口不同。
 - `HistoryViewModel.toHistoryItem()` 把搜索结果映射成统一的 `HistoryItem`，UI 只认一种模型。
-- `HistoryScreen` 用 `derivedStateOf` 切换数据源：有关键字取 `searchResults`，否则取分页的 `items`。
+- HistoryPager 区分普通历史和关键词查询，各自维护分页状态。清空关键词时恢复普通列表。
 
 ## 图片缓存
 
-Coil 复用同一个 OkHttp 客户端（带 CDN UA 与 Cookie），内存缓存 16MB LRU、磁盘 50MB。评论 GIF 由 `coil-gif` 解码；大图查看走 Telephoto 并按需降采样，避免 OOM。
+Coil 复用同一个 OkHttp 客户端，内存缓存 16MB LRU、磁盘 50MB。评论 GIF 由 `coil-gif` 解码；大图查看走 Telephoto 并按需降采样，避免 OOM。
 
 ## 相关文档
 

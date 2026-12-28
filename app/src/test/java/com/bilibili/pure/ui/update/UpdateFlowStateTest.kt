@@ -28,6 +28,8 @@ class UpdateFlowStateTest {
 
     private class FakeDownloader : UpdateDownloaderApi {
         var existing: File? = null
+        var valid = false
+        var installAttempts = 0
 
         override fun findExisting(tag: String, expectedSize: Long): File? = existing
 
@@ -36,9 +38,16 @@ class UpdateFlowStateTest {
             tag: String,
             progress: (downloaded: Long, total: Long) -> Unit,
             isPaused: () -> Boolean
-        ): Result<File> = Result.failure(IllegalStateException("not used in test"))
+        ): Result<File> {
+            val apk = File("test.apk")
+            if (valid) existing = apk
+            return Result.success(apk)
+        }
 
-        override fun install(apkFile: File): Boolean = true
+        override fun install(apkFile: File): Boolean {
+            installAttempts++
+            return false
+        }
 
         override fun hasInstallPermission(): Boolean = true
 
@@ -63,6 +72,19 @@ class UpdateFlowStateTest {
         promptedTagProvider = { promptedTag },
         promptedTagWriter = onPrompted
     )
+
+    @Test fun newDownloadMustPassTheSameChecksAsCachedApk() {
+        val downloader = FakeDownloader()
+        val state = UpdateFlowState(CoroutineScope(Dispatchers.Unconfined), downloader,
+            source = FakeSource(Result.success(info), true))
+        state.startDownload(info)
+        assertEquals(0, downloader.installAttempts)
+        assertEquals(UpdateUiState.Error("更新包校验失败，请重新下载"), state.state.value)
+        downloader.valid = true
+        state.startDownload(info)
+        assertEquals(1, downloader.installAttempts)
+        assertEquals(UpdateUiState.Error("无法打开安装程序"), state.state.value)
+    }
 
     // --- CheckMode.Auto (startup) ---
 

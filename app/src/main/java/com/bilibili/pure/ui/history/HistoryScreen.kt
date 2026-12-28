@@ -51,7 +51,8 @@ fun HistoryScreen(
         derivedStateOf {
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
             val totalItems = listState.layoutInfo.totalItemsCount
-            lastVisible >= totalItems - 3 && totalItems > 0 && uiState.hasMore && !uiState.isLoadingMore
+            lastVisible >= totalItems - 3 && totalItems > 0 && uiState.hasMore &&
+                !uiState.isLoadingMore && uiState.error == null
         }
     }
 
@@ -59,16 +60,10 @@ fun HistoryScreen(
         if (shouldLoadMore) viewModel.loadMore()
     }
 
-    val displayItems by remember {
-        derivedStateOf {
-            if (uiState.searchQuery.isBlank()) uiState.items
-            else uiState.searchResults
-        }
-    }
-
+    val displayItems = uiState.items
     val scope = rememberCoroutineScope()
     val showScrollToTop by remember {
-        derivedStateOf { listState.firstVisibleItemIndex > 2 && displayItems.isNotEmpty() }
+        derivedStateOf { listState.firstVisibleItemIndex > 2 && uiState.items.isNotEmpty() }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -118,7 +113,7 @@ fun HistoryScreen(
                     Text("暂无观看记录")
                 }
             }
-            uiState.isSearchLoading && displayItems.isEmpty() -> {
+            uiState.isLoading && displayItems.isEmpty() -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator()
@@ -146,7 +141,11 @@ fun HistoryScreen(
                                 onClick = { onVideoClick(item.bvid) }
                             )
                         }
-                        if (uiState.isLoadingMore) {
+                        if (uiState.error != null && uiState.hasMore) {
+                            item {
+                                TextButton(onClick = viewModel::loadMore) { Text("加载失败，点击重试") }
+                            }
+                        } else if (uiState.isLoadingMore) {
                             item {
                                 Box(
                                     modifier = Modifier.fillMaxWidth().padding(16.dp),

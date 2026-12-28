@@ -1,6 +1,7 @@
 package com.bilibili.pure.ui.login
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -23,14 +24,14 @@ fun LoginScreen(
     viewModel: LoginViewModel = viewModel()
 ) {
     val state by viewModel.state.collectAsState()
-    val loginSuccess by viewModel.loginSuccess.collectAsState()
-    var qrUrl by remember { mutableStateOf("") }
-    var selectedTab by remember { mutableIntStateOf(0) }
-
-    LaunchedEffect(loginSuccess) {
-        if (loginSuccess) {
-            onLoginSuccess()
-        }
+    val method by viewModel.method.collectAsState()
+    val close = {
+        viewModel.cancelAttempt()
+        onBack()
+    }
+    BackHandler(onBack = close)
+    LaunchedEffect(state) {
+        if (state == LoginUiState.Success) onLoginSuccess()
     }
 
     Scaffold(
@@ -38,7 +39,7 @@ fun LoginScreen(
             TopAppBar(
                 title = { Text("登录") },
                 navigationIcon = {
-                    TextButton(onClick = onBack) {
+                    TextButton(onClick = close) {
                         Text("返回")
                     }
                 }
@@ -50,26 +51,26 @@ fun LoginScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            TabRow(selectedTabIndex = selectedTab) {
+            TabRow(selectedTabIndex = method.ordinal) {
                 Tab(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
+                    selected = method == LoginMethod.QR,
+                    onClick = { viewModel.selectMethod(LoginMethod.QR) },
                     text = { Text("扫码登录") }
                 )
                 Tab(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
+                    selected = method == LoginMethod.SMS,
+                    onClick = { viewModel.selectMethod(LoginMethod.SMS) },
                     text = { Text("短信登录") }
                 )
                 Tab(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
+                    selected = method == LoginMethod.PASSWORD,
+                    onClick = { viewModel.selectMethod(LoginMethod.PASSWORD) },
                     text = { Text("密码登录") }
                 )
             }
 
-            when (selectedTab) {
-                0 -> {
+            when (method) {
+                LoginMethod.QR -> {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -85,7 +86,6 @@ fun LoginScreen(
                             }
 
                             is LoginUiState.QRReady -> {
-                                qrUrl = s.url
                                 QrImage(s.url)
                                 Spacer(modifier = Modifier.height(16.dp))
                                 Text(
@@ -101,7 +101,7 @@ fun LoginScreen(
                             }
 
                             is LoginUiState.Scanned -> {
-                                if (qrUrl.isNotEmpty()) QrImage(qrUrl)
+                                QrImage(s.url)
                                 Spacer(modifier = Modifier.height(16.dp))
                                 CircularProgressIndicator(modifier = Modifier.size(24.dp))
                                 Spacer(modifier = Modifier.height(8.dp))
@@ -147,16 +147,16 @@ fun LoginScreen(
                     }
                 }
 
-                1 -> {
+                LoginMethod.SMS -> {
                     SmsLoginContent(
-                        onLoginSuccess = onLoginSuccess,
+                        viewModel = viewModel,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
 
-                2 -> {
+                LoginMethod.PASSWORD -> {
                     PasswordLoginContent(
-                        onLoginSuccess = onLoginSuccess,
+                        viewModel = viewModel,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
