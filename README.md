@@ -4,11 +4,11 @@ BiliPure 是一款轻量级第三方 Bilibili Android 客户端，支持 Android
 
 [下载最新版](https://github.com/yearzen1/bilibili-pure-apk/releases/latest) · [安装与升级](docs/how-to/install-and-update.md) · [问题反馈](https://github.com/yearzen1/bilibili-pure-apk/issues) · [文档导航](docs/README.md)
 
-## 安装或升级到 v2.0.2
+## 安装或升级到 v2.0.3
 
-- **首次安装**　用 Android 设备下载 [bilibili-pure-apk-v2.0.2.apk](https://github.com/yearzen1/bilibili-pure-apk/releases/download/v2.0.2/bilibili-pure-apk-v2.0.2.apk)，打开文件并按系统提示安装。
+- **首次安装**　用 Android 设备下载 [bilibili-pure-apk-v2.0.3.apk](https://github.com/yearzen1/bilibili-pure-apk/releases/download/v2.0.3/bilibili-pure-apk-v2.0.3.apk)，打开文件并按系统提示安装。
 - **已有旧版**　在设置中选择「检查更新」，或打开上面的 APK 覆盖安装。请保留原应用，卸载会清除应用私有数据和离线视频。
-- **确认版本**　打开「我的 → 设置 → 其他」，「检查更新」右侧应显示 `v2.0.2`。如果看到「界面预览版」，请打开普通版 BiliPure。
+- **确认版本**　打开「我的 → 设置 → 其他」，「检查更新」右侧应显示 `v2.0.3`。如果看到「界面预览版」，请打开普通版 BiliPure。
 
 ## 能做什么
 
