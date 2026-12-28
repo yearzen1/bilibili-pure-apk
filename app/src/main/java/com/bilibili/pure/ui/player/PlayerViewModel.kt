@@ -41,7 +41,8 @@ data class PlayerUiState(
 class PlayerViewModel(
     private val repository: PlaybackPort,
     private val local: LocalPlaybackPort,
-    private val preferences: PlaybackPreferencesPort
+    private val preferences: PlaybackPreferencesPort,
+    private val recordRecent: (RecentVideo) -> Unit = {}
 ) : ViewModel() {
 
     private var localCues: Map<String, List<SubtitleCue>> = emptyMap()
@@ -64,7 +65,12 @@ class PlayerViewModel(
         preferences.flush()
     }
 
-    fun load(bvid: String, cid: Long? = null, source: PlaybackSource = PlaybackSource.ONLINE) {
+    fun load(
+        bvid: String,
+        cid: Long? = null,
+        source: PlaybackSource = PlaybackSource.ONLINE,
+        detail: VideoInfo? = null
+    ) {
         val request = requests.beginEpisode()
         qualities = null
         localCues = emptyMap()
@@ -85,7 +91,9 @@ class PlayerViewModel(
                 return@launch
             }
 
-            val result = repository.getVideoInfo(bvid)
+            // 详情内嵌首播复用当前分集列表。独立路由及手动重试仍刷新详情。
+            val result = if (detail != null && detail.bvid == bvid) Result.success(detail)
+                         else repository.getVideoInfo(bvid)
             if (!requests.acceptsEpisode(request)) return@launch
             val info = result.getOrElse { e ->
                 _uiState.value = PlayerUiState(isLoading = false, error = e.message?.takeIf { it.isNotBlank() } ?: "加载失败")
@@ -214,6 +222,11 @@ class PlayerViewModel(
 
     internal fun reportProgress(bound: BoundEpisode?, positionMs: Long, durationMs: Long) {
         if (bound == null || bound.aid == 0L || positionMs <= 0L) return
+        val info = _uiState.value.videoInfo
+        if (info != null && info.aid == bound.aid && durationMs > 0 && positionMs >= 5000) {
+            recordRecent(RecentVideo(info.bvid, info.title, info.pic, info.owner.name,
+                positionMs / 1000, durationMs / 1000, System.currentTimeMillis() / 1000))
+        }
         preferences.report(
             bound.aid, bound.cid,
             (positionMs / 1000).coerceAtLeast(1),

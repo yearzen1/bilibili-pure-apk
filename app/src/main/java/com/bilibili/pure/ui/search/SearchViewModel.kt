@@ -27,6 +27,7 @@ object SearchSort {
 
 data class SearchUiState(
     val query: String = "",
+    val duration: Int = 0,
     val submittedQuery: String = "",
     val results: List<SearchVideoItem> = emptyList(),
     val isLoading: Boolean = false,
@@ -62,6 +63,12 @@ class SearchViewModel(
     fun setSortBy(sort: SearchSortOption) {
         if (sort.value == _uiState.value.sortBy.value) return
         _uiState.value = _uiState.value.copy(sortBy = sort)
+        search()
+    }
+
+    fun setDuration(value: Int) {
+        if (value == uiState.value.duration) return
+        _uiState.value = uiState.value.copy(duration = value)
         search()
     }
 

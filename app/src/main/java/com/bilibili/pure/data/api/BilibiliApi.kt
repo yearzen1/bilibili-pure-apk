@@ -15,7 +15,8 @@ interface BilibiliApi {
         @Query("search_type") searchType: String = "video",
         @Query("keyword") keyword: String,
         @Query("page") page: Int = 1,
-        @Query("order") order: String? = null
+        @Query("order") order: String? = null,
+        @Query("duration") duration: Int? = null
     ): ApiResponse<SearchResult>
 
     @GET("x/web-interface/view")

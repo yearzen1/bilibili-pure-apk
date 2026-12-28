@@ -48,12 +48,13 @@ internal class SearchPager(
         // 输入框可以继续编辑，翻页只属于已提交的搜索。
         val keyword = state.value.submittedQuery
         val order = state.value.sortBy.value
+        val duration = state.value.duration
         requests.submit(fetch = {
             if (page == 1) {
                 delay(debounceMillis)
                 state.value = state.value.copy(searchHistory = recordQuery(keyword))
             }
-            source.search(keyword, page, order)
+            source.search(keyword, page, order, duration)
         }) { response ->
             val current = state.value.copy(isLoading = false, isLoadingMore = false)
             state.value = response.fold(

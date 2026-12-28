@@ -14,10 +14,37 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SearchPagerTest {
+    @Test fun suggestionsUseOnlyMatchingLocalTermsAndRemoveDuplicates() {
+        val state = SearchUiState(query = "kt", searchHistory = listOf("Java", "Kt 教程"),
+            results = listOf(video("KT3")))
+        val recent = listOf(com.bilibili.pure.domain.player.RecentVideo("1", "Kt 教程", "", "", 10, 30, 0))
+        assertEquals(listOf("Kt 教程", "<em>KT3</em>"), searchHints(state, recent))
+        assertEquals(state.searchHistory, searchHints(state.copy(query = ""), recent))
+    }
+
+    @Test fun durationFilterIsAppliedToEveryPageAndResetWhenClearing() = runBlocking {
+        val requests = mutableListOf<Pair<Int, Int>>()
+        val source = object : SearchPort {
+            override suspend fun search(keyword: String, page: Int, order: String?, duration: Int): Result<Pair<List<SearchVideoItem>, Int>> {
+                requests += page to duration
+                return Result.success(listOf(video(page.toString())) to 2)
+            }
+        }
+        val state = MutableStateFlow(SearchUiState(query = "Kotlin", duration = 3))
+        val pager = SearchPager(this, source, state, { listOf(it) }, 0)
+        pager.search()
+        yield()
+        pager.loadMore()
+        yield()
+        assertEquals(listOf(1 to 3, 2 to 3), requests)
+        pager.clear()
+        assertEquals(0, state.value.duration)
+    }
+
     private fun searchSource(
         fetch: suspend (String, Int, String?) -> Result<Pair<List<SearchVideoItem>, Int>>
     ) = object : SearchPort {
-        override suspend fun search(keyword: String, page: Int, order: String?) = fetch(keyword, page, order)
+        override suspend fun search(keyword: String, page: Int, order: String?, duration: Int) = fetch(keyword, page, order)
     }
 
     private fun video(id: String) = SearchVideoItem(

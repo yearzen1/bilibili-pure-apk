@@ -5,96 +5,69 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
-import androidx.compose.foundation.background
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.FileDownload
-import androidx.compose.material.icons.outlined.LightMode
-import androidx.compose.material.icons.outlined.ScreenLockPortrait
-import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.bilibili.pure.BuildConfig
+import com.bilibili.pure.domain.player.RecentVideo
 import com.bilibili.pure.ui.common.LocalSettings
 import com.bilibili.pure.ui.common.LocalUpdateFlow
-import com.bilibili.pure.BuildConfig
 import com.bilibili.pure.ui.theme.THEME_DARK
 import com.bilibili.pure.ui.theme.THEME_FOLLOW_SYSTEM
 import com.bilibili.pure.ui.theme.THEME_LIGHT
 import com.bilibili.pure.ui.theme.themeModeLabels
-import com.bilibili.pure.ui.theme.themeRowTitle
-import com.bilibili.pure.ui.theme.resolveDarkTheme
 import com.bilibili.pure.ui.update.UpdateDialogs
-
-private val SectionShape = RoundedCornerShape(16.dp)
 
 @Composable
 private fun SectionTitle(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelMedium,
+    Text(text, style = MaterialTheme.typography.titleMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
-    )
+        modifier = Modifier.padding(top = 20.dp, bottom = 10.dp))
+    HorizontalDivider()
 }
 
 @Composable
-private fun SettingsRow(
-    title: String,
-    subtitle: String,
-    leadingIcon: ImageVector? = null,
-    trailing: @Composable () -> Unit = {},
-    onClick: (() -> Unit)? = null
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(64.dp)
-            .clickable(enabled = onClick != null) { onClick?.invoke() }
-            .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (leadingIcon != null) {
-            Icon(
-                imageVector = leadingIcon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(22.dp)
-            )
-            Spacer(modifier = Modifier.width(16.dp))
+private fun SettingsRow(title: String, value: String? = null, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        if (value != null) {
+            Text(value, Modifier.weight(1f, fill = false), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.width(8.dp))
         }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
-        trailing()
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+    HorizontalDivider()
+}
+
+@Composable
+internal fun ToggleRow(title: String, checked: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).toggleable(checked, role = Role.Switch, onValueChange = change),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Switch(checked, onCheckedChange = null)
+    }
+    HorizontalDivider()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit = {}) {
+fun SettingsScreen(onBack: () -> Unit = {}, recent: List<RecentVideo> = emptyList()) {
     val settings = LocalSettings.current
     var wifiOnlyPlayback by remember { mutableStateOf(settings.wifiOnlyPlayback) }
     var wifiOnlyDownload by remember { mutableStateOf(settings.wifiOnlyDownload) }
@@ -103,266 +76,71 @@ fun SettingsScreen(onBack: () -> Unit = {}) {
     var themeDialogVisible by remember { mutableStateOf(false) }
     var themeSelected by remember { mutableStateOf(themeMode) }
 
-    val context = LocalContext.current
+
     val scope = rememberCoroutineScope()
     val createUpdateFlow = LocalUpdateFlow.current
     val updateFlow = remember(scope, createUpdateFlow) { createUpdateFlow(scope) }
 
     var feedbackDialogVisible by remember { mutableStateOf(false) }
-    var feedbackType by remember { mutableStateOf(FeedbackType.BUG) }
-    var feedbackContent by remember { mutableStateOf("") }
-    var feedbackContact by remember { mutableStateOf("") }
-
-    fun sendFeedback() {
-        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse(FeedbackEmail.mailtoUri())).apply {
-            putExtra(Intent.EXTRA_EMAIL, arrayOf(FeedbackEmail.RECIPIENT))
-            putExtra(
-                Intent.EXTRA_SUBJECT,
-                FeedbackEmail.subject(feedbackType, BuildConfig.VERSION_NAME)
-            )
-            putExtra(
-                Intent.EXTRA_TEXT,
-                FeedbackEmail.body(
-                    content = feedbackContent,
-                    contact = feedbackContact,
-                    version = BuildConfig.VERSION_NAME,
-                    androidVersion = Build.VERSION.RELEASE,
-                    deviceModel = Build.MODEL
-                )
-            )
-        }
-        try {
-            context.startActivity(intent)
-            feedbackDialogVisible = false
-        } catch (e: ActivityNotFoundException) {
-            Toast.makeText(context, "未找到邮件应用，无法发送反馈", Toast.LENGTH_SHORT).show()
-        }
-    }
+    var showDanmaku by rememberSaveable { mutableStateOf(false) }
+    BackHandler(showDanmaku) { showDanmaku = false }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("设置") },
+                title = { Text(if (showDanmaku) "弹幕设置" else "设置") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    IconButton(onClick = { if (showDanmaku) showDanmaku = false else onBack() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
                     }
                 }
             )
         }
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp)
-        ) {
-            Spacer(modifier = Modifier.height(8.dp))
-
-            SectionTitle("外观设置")
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(SectionShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            ) {
-            val dark = resolveDarkTheme(themeMode, isSystemInDarkTheme())
-            SettingsRow(
-                title = themeRowTitle(dark),
-                subtitle = "当前：${themeModeLabels[themeMode]}",
-                leadingIcon = if (dark) Icons.Outlined.DarkMode else Icons.Outlined.LightMode,
-                    onClick = {
+        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+            if (showDanmaku) {
+                DanmakuSettings(recent.firstOrNull()?.cover)
+            } else {
+                Column(Modifier.widthIn(max = 650.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+                    SectionTitle("外观")
+                    SettingsRow("主题模式", themeModeLabels[themeMode]) {
                         themeSelected = themeMode
                         themeDialogVisible = true
-                    },
-                    trailing = {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
                     }
-                )
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            SectionTitle("播放设置")
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(SectionShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            ) {
-                SettingsRow(
-                    title = "播放时屏幕常亮",
-                    subtitle = "开启后播放视频时不自动熄屏，暂停或退出后恢复系统息屏",
-                    leadingIcon = Icons.Outlined.ScreenLockPortrait,
-                    trailing = {
-                        Switch(
-                            checked = keepScreenOn,
-                            onCheckedChange = {
-                                keepScreenOn = it
-                                settings.keepScreenOnWhilePlaying = it
-                            }
-                        )
+                    SectionTitle("播放与下载")
+                    ToggleRow("仅 Wi-Fi 下播放", wifiOnlyPlayback) {
+                        wifiOnlyPlayback = it
+                        settings.wifiOnlyPlayback = it
                     }
-                )
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            SectionTitle("网络设置")
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(SectionShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            ) {
-                SettingsRow(
-                    title = "仅WiFi播放视频",
-                    subtitle = "开启后，移动网络下不会播放视频",
-                    leadingIcon = Icons.Outlined.Wifi,
-                    trailing = {
-                        Switch(
-                            checked = wifiOnlyPlayback,
-                            onCheckedChange = {
-                                wifiOnlyPlayback = it
-                                settings.wifiOnlyPlayback = it
-                            }
-                        )
+                    ToggleRow("仅 Wi-Fi 下下载", wifiOnlyDownload) {
+                        wifiOnlyDownload = it
+                        settings.wifiOnlyDownload = it
                     }
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 54.dp)
-                )
-                SettingsRow(
-                    title = "仅WiFi下载视频",
-                    subtitle = "开启后，移动网络下不会下载视频",
-                    leadingIcon = Icons.Outlined.FileDownload,
-                    trailing = {
-                        Switch(
-                            checked = wifiOnlyDownload,
-                            onCheckedChange = {
-                                wifiOnlyDownload = it
-                                settings.wifiOnlyDownload = it
-                            }
-                        )
+                    ToggleRow("播放时保持亮屏", keepScreenOn) {
+                        keepScreenOn = it
+                        settings.keepScreenOnWhilePlaying = it
                     }
-                )
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            SectionTitle("关于")
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(SectionShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            ) {
-                SettingsRow(
-                    title = "检查更新",
-                    subtitle = "当前版本 v${BuildConfig.VERSION_NAME}",
-                    onClick = { updateFlow.startCheck() },
-                    trailing = {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
+                    SettingsRow("弹幕设置") { showDanmaku = true }
+                    SectionTitle("其他")
+                    if (BuildConfig.APPLICATION_ID.endsWith(".preview")) {
+                        Text("界面预览版  v${BuildConfig.VERSION_NAME}", Modifier.padding(vertical = 16.dp))
+                    } else {
+                        SettingsRow("检查更新", "v${BuildConfig.VERSION_NAME}") { updateFlow.startCheck() }
                     }
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 54.dp))
-                SettingsRow(
-                    title = "用户反馈",
-                    subtitle = "Bug 反馈与功能建议",
-                    onClick = {
-                        feedbackType = FeedbackType.BUG
-                        feedbackContent = ""
-                        feedbackContact = ""
-                        feedbackDialogVisible = true
-                    },
-                    trailing = {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                )
+                    SettingsRow("意见反馈") { feedbackDialogVisible = true }
+                }
             }
         }
     }
-
-    if (feedbackDialogVisible) {
-        AlertDialog(
-            onDismissRequest = { feedbackDialogVisible = false },
-            title = { Text("用户反馈") },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    FeedbackType.entries.forEach { type ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { feedbackType = type }
-                                .padding(vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = feedbackType == type,
-                                onClick = { feedbackType = type }
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(type.label, style = MaterialTheme.typography.bodyLarge)
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = feedbackContent,
-                        onValueChange = { feedbackContent = it },
-                        label = { Text("反馈内容 *") },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 120.dp),
-                        minLines = 4,
-                        maxLines = 8
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = feedbackContact,
-                        onValueChange = { feedbackContact = it },
-                        label = { Text("联系方式（选填）") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = FeedbackEmail.isValid(feedbackContent),
-                    onClick = { sendFeedback() }
-                ) { Text("发送") }
-            },
-            dismissButton = {
-                TextButton(onClick = { feedbackDialogVisible = false }) { Text("取消") }
-            }
-        )
-    }
+    if (feedbackDialogVisible) FeedbackDialog { feedbackDialogVisible = false }
 
     if (themeDialogVisible) {
         AlertDialog(
             onDismissRequest = { themeDialogVisible = false },
-            title = { Text("深色模式") },
+            title = { Text("主题模式") },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     listOf(THEME_FOLLOW_SYSTEM, THEME_LIGHT, THEME_DARK).forEach { mode ->
                         Row(
                             modifier = Modifier
@@ -399,4 +177,95 @@ fun SettingsScreen(onBack: () -> Unit = {}) {
     }
 
     UpdateDialogs(updateFlow)
+}
+
+@Composable
+internal fun FeedbackDialog(onClose: () -> Unit) {
+    val context = LocalContext.current
+    var feedbackType by remember { mutableStateOf(FeedbackType.BUG) }
+    var feedbackContent by remember { mutableStateOf("") }
+    var feedbackContact by remember { mutableStateOf("") }
+
+    fun sendFeedback() {
+        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse(FeedbackEmail.mailtoUri())).apply {
+            putExtra(Intent.EXTRA_EMAIL, arrayOf(FeedbackEmail.RECIPIENT))
+            putExtra(
+                Intent.EXTRA_SUBJECT,
+                FeedbackEmail.subject(feedbackType, BuildConfig.VERSION_NAME)
+            )
+            putExtra(
+                Intent.EXTRA_TEXT,
+                FeedbackEmail.body(
+                    content = feedbackContent,
+                    contact = feedbackContact,
+                    version = BuildConfig.VERSION_NAME,
+                    androidVersion = Build.VERSION.RELEASE,
+                    deviceModel = Build.MODEL
+                )
+            )
+        }
+        try {
+            context.startActivity(intent)
+            onClose()
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(context, "未找到邮件应用，无法发送反馈", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { onClose() },
+        title = { Text("意见反馈") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                FeedbackType.entries.forEach { type ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { feedbackType = type }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = feedbackType == type,
+                            onClick = { feedbackType = type }
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(type.label, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = feedbackContent,
+                    onValueChange = { feedbackContent = it },
+                    label = { Text("反馈内容 *") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 120.dp),
+                    minLines = 4,
+                    maxLines = 8
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = feedbackContact,
+                    onValueChange = { feedbackContact = it },
+                    label = { Text("联系方式（选填）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = FeedbackEmail.isValid(feedbackContent),
+                onClick = { sendFeedback() }
+            ) { Text("发送") }
+        },
+        dismissButton = {
+            TextButton(onClick = { onClose() }) { Text("取消") }
+        }
+    )
 }

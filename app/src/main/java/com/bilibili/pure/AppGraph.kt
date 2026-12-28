@@ -30,6 +30,8 @@ import kotlinx.coroutines.CoroutineScope
 class AppGraph(private val app: BilibiliApp) {
     private val prefs = app.getSharedPreferences("bili_prefs", Context.MODE_PRIVATE)
     private val sessions = app.sessions
+    val recent = com.bilibili.pure.data.local.RecentVideoStore(prefs) { sessions.uid }
+    val loggedIn get() = sessions.uid != null
     private val api get() = app.network.api
     private val csrf = { sessions.current?.csrf.orEmpty() }
     private val channel by lazy { ChannelRepository(api, csrf) }
@@ -44,7 +46,7 @@ class AppGraph(private val app: BilibiliApp) {
         initializer { ChannelViewModel(channel, sessions) }
         initializer { FollowingListViewModel(channel, sessions) }
         initializer { FavoritesViewModel(favorites, sessions) }
-        initializer { ProfileViewModel(channel, sessions) }
+        initializer { ProfileViewModel(channel, sessions, favorites) }
         initializer { LoginViewModel(AuthRepository(PassportApi.create(mediaClient), mediaClient), sessions) }
         initializer { DownloadsViewModel(app.downloads) }
         initializer {
@@ -57,7 +59,8 @@ class AppGraph(private val app: BilibiliApp) {
             PlayerViewModel(
                 app.playback,
                 LocalPlaybackAdapter { app.downloads.getDownloads() },
-                PlaybackPreferencesAdapter(prefs, app::flushProgress, app::reportProgress)
+                PlaybackPreferencesAdapter(prefs, app::flushProgress, app::reportProgress),
+                recent::record
             )
         }
     }

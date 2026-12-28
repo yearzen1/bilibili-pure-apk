@@ -1,7 +1,13 @@
 package com.bilibili.pure.ui.detail
 
-import com.bilibili.pure.ui.common.LocalViewModels
-
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.util.Log
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.SnapSpec
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,53 +20,54 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.animation.core.SnapSpec
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FileDownload
-import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ThumbUp
-import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
-import com.bilibili.pure.domain.model.FavFolder
-import com.bilibili.pure.domain.model.UgcSeason
-import com.bilibili.pure.domain.model.SeasonArchiveItem
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import coil.size.Size
-import com.bilibili.pure.domain.model.VideoInfo
+import com.bilibili.pure.BilibiliApp
+import com.bilibili.pure.domain.model.FavFolder
+import com.bilibili.pure.domain.model.QualityOption
+import com.bilibili.pure.domain.model.SeasonArchiveItem
 import com.bilibili.pure.domain.model.VideoPage
 import com.bilibili.pure.ui.common.CreateFolderDialog
 import com.bilibili.pure.ui.common.DismissSelectionCard
-import com.bilibili.pure.ui.common.DismissSelectionClickable
+import com.bilibili.pure.ui.common.LocalSettings
+import com.bilibili.pure.ui.common.LocalViewModels
+import com.bilibili.pure.ui.common.LocalWifi
+import com.bilibili.pure.ui.player.PlayerScreen
 import com.bilibili.pure.util.fixPic
 import com.bilibili.pure.util.formatCount
 import com.bilibili.pure.util.formatDuration
-import com.bilibili.pure.util.formatPubdate
 import com.bilibili.pure.util.formatPubdateCompact
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -68,27 +75,9 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import androidx.compose.runtime.snapshotFlow
 import me.saket.telephoto.zoomable.ZoomSpec
 import me.saket.telephoto.zoomable.rememberZoomableState
 import me.saket.telephoto.zoomable.zoomable
-
-import android.Manifest
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
-import android.util.Log
-import android.widget.Toast
-import com.bilibili.pure.BilibiliApp
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.ContextCompat
-import com.bilibili.pure.ui.common.LocalSettings
-import com.bilibili.pure.ui.common.LocalWifi
-import com.bilibili.pure.domain.model.QualityOption
-import com.bilibili.pure.domain.model.PlayUrlInfo
-import kotlinx.coroutines.launch
 
 private fun fullResPic(url: String): String = fixPic(url).substringBefore("@")
 
@@ -109,7 +98,7 @@ private fun formatTimestamp(unixSeconds: Long): String {
 fun DetailScreen(
     bvid: String,
     onBack: () -> Unit,
-    onPlay: (bvid: String, mobileApproved: Boolean) -> Unit,
+    mediaClient: okhttp3.Call.Factory,
     onUploaderClick: (mid: Long) -> Unit = {},
     onUserClick: (mid: Long) -> Unit = {},
     onCollectionVideoClick: (bvid: String) -> Unit = {},
@@ -124,13 +113,8 @@ fun DetailScreen(
     var showQualityDialog by remember { mutableStateOf(false) }
     var availableQualities by remember { mutableStateOf<List<QualityOption>>(emptyList()) }
     var isLoadingQualities by remember { mutableStateOf(false) }
-    var confirmMobilePlay by remember { mutableStateOf(false) }
     var pendingMobileDownload by remember { mutableStateOf<(() -> Unit)?>(null) }
     var showUnfollowConfirm by remember { mutableStateOf(false) }
-    var showMultiPDialog by remember { mutableStateOf(false) }
-    var multiPQualities by remember { mutableStateOf<List<QualityOption>>(emptyList()) }
-    var multiPSelectedQuality by remember { mutableStateOf<QualityOption?>(null) }
-    var multiPSelectedPages by remember { mutableStateOf<Set<Int>>(emptySet()) }
 
     fun startDownloadFlow() {
         if (isLoadingQualities) return
@@ -139,15 +123,8 @@ fun DetailScreen(
         scope.launch {
             try {
                 viewModel.downloads.prepare(video).onSuccess { options ->
-                    if (video.pages.orEmpty().size > 1) {
-                        multiPSelectedPages = emptySet()
-                        multiPQualities = options
-                        multiPSelectedQuality = options.first()
-                        showMultiPDialog = true
-                    } else {
-                        availableQualities = options
-                        showQualityDialog = true
-                    }
+                    availableQualities = options
+                    showQualityDialog = options.isNotEmpty()
                 }.onFailure {
                     Toast.makeText(context, it.message ?: "获取画质信息失败", Toast.LENGTH_SHORT).show()
                 }
@@ -175,142 +152,73 @@ fun DetailScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("视频详情") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                }
-            )
+    var playing by remember(bvid) { mutableStateOf(false) }
+    var startCid by remember(bvid) { mutableStateOf<Long?>(null) }
+    var selectedTab by rememberSaveable(bvid) { mutableIntStateOf(0) }
+    val commentsState = rememberLazyListState()
+    val infoState = rememberLazyListState()
+    val episodesState = rememberLazyListState()
+    val video = uiState.videoInfo
+    if (video == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (uiState.error == null) CircularProgressIndicator()
+            else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(uiState.error.orEmpty(), Modifier.padding(16.dp))
+                Button(onClick = { viewModel.load(bvid) }) { Text("重试") }
+            }
+            IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
+            }
         }
-    ) { padding ->
-        DetailContent(
-            videoInfo = uiState.videoInfo,
-            isLoading = uiState.isLoading,
-            error = uiState.error,
-            comments = uiState.comments,
-            onPlay = {
-                if (settings.wifiOnlyPlayback && !wifi.isConnected()) {
-                    confirmMobilePlay = true
-                } else {
-                    onPlay(bvid, false)
-                }
-            },
-            onUploaderClick = onUploaderClick,
-            onUserClick = onUserClick,
-            onOpenNote = onOpenNote,
-            modifier = Modifier.padding(padding),
-            replyThreads = uiState.replyThreads,
-            expandedReplies = uiState.expandedReplies,
-            onToggleReplies = { rpid -> uiState.videoInfo?.let { viewModel.toggleReplies(it.aid, rpid) } },
-            loadingMore = uiState.commentPage.loading,
-            commentPageFailed = uiState.commentPage.retryRequired,
-            hasMoreComments = uiState.commentPage.hasMore,
-            onLoadMoreComments = { manual -> uiState.videoInfo?.let { viewModel.loadMoreComments(it.aid, manual) } },
-            pinnedComments = uiState.pinnedComments,
-            commentSortMode = uiState.commentSortMode,
-            loadingComments = uiState.loadingComments,
-            onSortComments = { mode -> uiState.videoInfo?.let { viewModel.setCommentSort(it.aid, mode) } },
-            togglingLikes = uiState.togglingLikes,
-            onToggleCommentLike = { rpid -> uiState.videoInfo?.let { viewModel.toggleCommentLike(it.aid, rpid) } },
-            isFavorited = uiState.isFavorited,
-            favoriteCount = uiState.favoriteCount,
-            isTogglingFavorite = uiState.isTogglingFavorite,
-            favStatusLoading = uiState.favStatusLoading,
-            onToggleFavorite = { uiState.videoInfo?.let { viewModel.onFavoriteClick(it.aid) } },
-            isLoggedIn = uiState.isLoggedIn,
-            isFollowed = uiState.isFollowed,
-            isTogglingFollow = uiState.isTogglingFollow,
-            followStatusLoading = uiState.followStatusLoading,
-            onFollowUploader = { mid ->
-                when (followActionForClick(uiState.isFollowed)) {
-                    FollowAction.Follow -> viewModel.toggleFollowUploader(mid)
-                    FollowAction.ConfirmUnfollow -> showUnfollowConfirm = true
-                }
-            },
-            onDownload = ::startDownloadFlow,
-            ugcSeason = uiState.ugcSeason,
-            collectionEpisodes = uiState.collectionEpisodes,
-            collectionMeta = uiState.collectionMeta,
-            collectionHasMore = uiState.collectionHasMore,
-            collectionLoadingMore = uiState.collectionLoadingMore,
-            collectionSortDesc = uiState.collectionSortDesc,
-            onLoadCollection = { mid, seasonId -> viewModel.loadCollectionEpisodes(mid, seasonId) },
-            onLoadMoreCollection = { mid, seasonId -> viewModel.loadMoreCollectionEpisodes(mid, seasonId) },
-            onToggleCollectionSort = { mid, seasonId -> viewModel.toggleCollectionSort(mid, seasonId) },
-            onCollectionVideoClick = onCollectionVideoClick
-        )
-    }
-
-    if (showQualityDialog && uiState.videoInfo != null) {
-        QualitySelectionDialog(
-            qualities = availableQualities,
-            onSelect = { quality ->
-                showQualityDialog = false
-                submitDownload(quality)
-            },
-            onDismiss = { showQualityDialog = false }
-        )
-    }
-
-    if (showMultiPDialog && uiState.videoInfo != null) {
-        val videoInfo = uiState.videoInfo!!
-        val pages = videoInfo.pages ?: emptyList()
-        PageSelectionDialog(
-            pages = pages,
-            qualities = multiPQualities,
-            selectedQuality = multiPSelectedQuality,
-            selectedPages = multiPSelectedPages,
-            onToggleAll = {
-                multiPSelectedPages = if (multiPSelectedPages.size == pages.size) {
-                    emptySet()
-                } else {
-                    pages.map { it.page }.toSet()
-                }
-            },
-            onTogglePage = { pageNum ->
-                multiPSelectedPages = if (pageNum in multiPSelectedPages) {
-                    multiPSelectedPages - pageNum
-                } else {
-                    multiPSelectedPages + pageNum
-                }
-            },
-            onSelectQuality = { quality ->
-                multiPSelectedQuality = quality
-            },
-            onConfirm = {
-                val quality = multiPSelectedQuality ?: return@PageSelectionDialog
-                val selected = pages.filter { it.page in multiPSelectedPages }
-                Log.d(BilibiliApp.TAG, "Batch download confirm: totalPages=${pages.size}, selectedPages=${selected.size}, selected=${selected.map { it.page }}")
-                if (selected.isEmpty()) return@PageSelectionDialog
-                showMultiPDialog = false
-                submitDownload(quality, selected)
-            },
-            onDismiss = { showMultiPDialog = false }
-        )
-    }
-
-    if (confirmMobilePlay) {
-        AlertDialog(
-            onDismissRequest = { confirmMobilePlay = false },
-            title = { Text("移动网络播放") },
-            text = { Text("当前为移动网络，播放将消耗流量，是否继续？") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmMobilePlay = false
-                    onPlay(bvid, true)
-                }) {
-                    Text("继续")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmMobilePlay = false }) {
-                    Text("取消")
+    } else {
+        val render: @Composable (VideoPage?, (VideoPage) -> Unit, @Composable () -> Unit) -> Unit =
+            { current, selectPage, player ->
+                WatchLayout(
+                    video = video, state = uiState, current = current, selectPage = selectPage,
+                    selectedTab = selectedTab, onTab = { selectedTab = it },
+                    infoState = infoState, episodesState = episodesState,
+                    onBack = onBack, onUploaderClick = onUploaderClick, onVideo = onCollectionVideoClick,
+                    onFollow = {
+                        when (followActionForClick(uiState.isFollowed)) {
+                            FollowAction.Follow -> viewModel.toggleFollowUploader(video.owner.mid)
+                            FollowAction.ConfirmUnfollow -> showUnfollowConfirm = true
+                        }
+                    },
+                    onFavorite = { viewModel.onFavoriteClick(video.aid) },
+                    onDownload = ::startDownloadFlow, preparing = isLoadingQualities,
+                    player = player,
+                    comments = {
+                        CommentsPane(uiState, commentsState, viewModel, onUserClick, onOpenNote)
+                    }
+                )
+            }
+        if (playing) {
+            PlayerScreen(
+                bvid = bvid, onBack = onBack, mediaClient = mediaClient, startCid = startCid, detail = video,
+                onEntryCancelled = { playing = false }, inlineLayout = render
+            )
+        } else {
+            render(null, { page ->
+                startCid = page.cid
+                playing = true
+            }) {
+                VideoPoster(video, onBack) {
+                    startCid = null
+                    playing = true
                 }
             }
+        }
+    }
+
+    if (showQualityDialog && video != null) {
+        DownloadSheet(
+            pages = video.pages.orEmpty(),
+            qualities = availableQualities,
+            onConfirm = { quality, pages ->
+                showQualityDialog = false
+                submitDownload(quality, pages)
+            },
+            onDismiss = { showQualityDialog = false }
         )
     }
 
@@ -392,34 +300,80 @@ fun DetailScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun QualitySelectionDialog(
+private fun DownloadSheet(
+    pages: List<VideoPage>,
     qualities: List<QualityOption>,
-    onSelect: (QualityOption) -> Unit,
+    onConfirm: (QualityOption, List<VideoPage>?) -> Unit,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("选择画质") },
-        text = {
-            Column {
-                qualities.forEach { quality ->
-                    TextButton(
-                        onClick = { onSelect(quality) },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(quality.description, modifier = Modifier.fillMaxWidth())
+    var quality by remember(qualities) { mutableStateOf(qualities.first()) }
+    var selection by remember(pages) { mutableStateOf(emptySet<Int>()) }
+    val multiple = pages.size > 1
+    val allSelected = selection.size == pages.size
+    ModalBottomSheet(
+        onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface, dragHandle = null
+    ) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("下载视频", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, "关闭") }
+            }
+            HorizontalDivider()
+            LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                item {
+                    Text("清晰度", Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.titleMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        qualities.forEach { option ->
+                            FilterChip(
+                                selected = option == quality,
+                                onClick = { quality = option },
+                                label = { Text(option.description) },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                border = null
+                            )
+                        }
+                    }
+                }
+                if (multiple) {
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("选择分集", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                            TextButton(onClick = { selection = if (allSelected) emptySet() else pages.map { it.page }.toSet() }) {
+                                Text(if (allSelected) "取消全选" else "全选")
+                            }
+                        }
+                    }
+                    items(pages, key = { it.cid }) { page ->
+                        val selected = page.page in selection
+                        Row(Modifier.fillMaxWidth().toggleable(selected) {
+                            selection = if (it) selection + page.page else selection - page.page
+                        }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(selected, onCheckedChange = null)
+                            Text("${page.page}  ${page.part}", Modifier.weight(1f).padding(horizontal = 12.dp),
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(formatDuration(page.duration), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        HorizontalDivider()
                     }
                 }
             }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
-            }
+            Button(
+                onClick = { onConfirm(quality, if (multiple) pages.filter { it.page in selection } else null) },
+                enabled = !multiple || selection.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).heightIn(min = 48.dp),
+                shape = RoundedCornerShape(12.dp)
+            ) { Text(if (!multiple) "确认下载" else "下载 ${selection.size} 集") }
         }
-    )
+    }
 }
 
 @Composable
@@ -519,172 +473,26 @@ private fun FavFolderSelectionDialog(
 }
 
 @Composable
-private fun PageSelectionDialog(
-    pages: List<VideoPage>,
-    qualities: List<QualityOption>,
-    selectedQuality: QualityOption?,
-    selectedPages: Set<Int>,
-    onToggleAll: () -> Unit,
-    onTogglePage: (Int) -> Unit,
-    onSelectQuality: (QualityOption) -> Unit,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit
+private fun CommentsPane(
+    state: DetailUiState,
+    listState: LazyListState,
+    viewModel: DetailViewModel,
+    onUserClick: (Long) -> Unit,
+    onOpenNote: (String) -> Unit
 ) {
-    val allSelected = selectedPages.size == pages.size
-    var showQualityMenu by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        checked = allSelected,
-                        onCheckedChange = { onToggleAll() }
-                    )
-                    Text("全选", style = MaterialTheme.typography.titleMedium)
-                }
-                Box {
-                    TextButton(onClick = { showQualityMenu = true }) {
-                        Text(
-                            text = selectedQuality?.description ?: "画质",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Icon(
-                            Icons.Default.KeyboardArrowDown,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = showQualityMenu,
-                        onDismissRequest = { showQualityMenu = false }
-                    ) {
-                        qualities.forEach { quality ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = quality.description,
-                                        color = if (quality.quality == selectedQuality?.quality)
-                                            MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurface
-                                    )
-                                },
-                                onClick = {
-                                    onSelectQuality(quality)
-                                    showQualityMenu = false
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        text = {
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(0.dp),
-                modifier = Modifier.heightIn(max = 400.dp)
-            ) {
-                items(pages.size) { index ->
-                    val page = pages[index]
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onTogglePage(page.page) }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(
-                            checked = page.page in selectedPages,
-                            onCheckedChange = { onTogglePage(page.page) }
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "P${page.page}  ${page.part}",
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (page.duration > 0) {
-                                Text(
-                                    text = formatDuration(page.duration),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onConfirm,
-                enabled = selectedPages.isNotEmpty()
-            ) {
-                Text("下载 ${selectedPages.size} 个分P")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
-            }
-        }
-    )
-}
-
-@Composable
-private fun DetailContent(
-    videoInfo: VideoInfo?,
-    isLoading: Boolean = false,
-    error: String? = null,
-    comments: List<com.bilibili.pure.domain.model.CommentItem>?,
-    onPlay: () -> Unit,
-    onUploaderClick: (mid: Long) -> Unit = {},
-    onUserClick: (mid: Long) -> Unit = {},
-    modifier: Modifier = Modifier,
-    onOpenNote: (cvid: String) -> Unit = {},
-    replyThreads: Map<Long, ReplyThread> = emptyMap(),
-    expandedReplies: Set<Long> = emptySet(),
-    onToggleReplies: (rpid: Long) -> Unit = {},
-    loadingMore: Boolean = false,
-    commentPageFailed: Boolean = false,
-    hasMoreComments: Boolean = true,
-    onLoadMoreComments: (manual: Boolean) -> Unit = {},
-    pinnedComments: List<com.bilibili.pure.domain.model.CommentItem> = emptyList(),
-    commentSortMode: Int = 3,
-    loadingComments: Boolean = false,
-    onSortComments: (Int) -> Unit = {},
-    togglingLikes: Set<Long> = emptySet(),
-    onToggleCommentLike: (rpid: Long) -> Unit = {},
-    isFavorited: Boolean = false,
-    favoriteCount: Long = 0,
-    isTogglingFavorite: Boolean = false,
-    favStatusLoading: Boolean = false,
-    onToggleFavorite: () -> Unit = {},
-    isLoggedIn: Boolean = false,
-    isFollowed: Boolean = false,
-    isTogglingFollow: Boolean = false,
-    followStatusLoading: Boolean = false,
-    onFollowUploader: (mid: Long) -> Unit = {},
-    onDownload: () -> Unit = {},
-    ugcSeason: UgcSeason? = null,
-    collectionEpisodes: List<SeasonArchiveItem> = emptyList(),
-    collectionMeta: com.bilibili.pure.domain.model.SeasonMeta? = null,
-    collectionHasMore: Boolean = true,
-    collectionLoadingMore: Boolean = false,
-    collectionSortDesc: Boolean = true,
-    onLoadCollection: (mid: Long, seasonId: Long) -> Unit = { _, _ -> },
-    onLoadMoreCollection: (mid: Long, seasonId: Long) -> Unit = { _, _ -> },
-    onToggleCollectionSort: (mid: Long, seasonId: Long) -> Unit = { _, _ -> },
-    onCollectionVideoClick: (bvid: String) -> Unit = {}
-) {
-    val listState = rememberLazyListState()
+    val videoInfo = state.videoInfo ?: return
+    val comments = state.comments
+    val pinnedComments = state.pinnedComments
+    val expandedReplies = state.expandedReplies
+    val replyThreads = state.replyThreads
+    val loadingMore = state.commentPage.loading
+    val commentPageFailed = state.commentPage.retryRequired
+    val hasMoreComments = state.commentPage.hasMore
+    val isLoggedIn = state.isLoggedIn
+    val togglingLikes = state.togglingLikes
+    fun onToggleCommentLike(rpid: Long) = viewModel.toggleCommentLike(videoInfo.aid, rpid)
+    fun onToggleReplies(rpid: Long) = viewModel.toggleReplies(videoInfo.aid, rpid)
+    fun onLoadMoreComments(manual: Boolean) = viewModel.loadMoreComments(videoInfo.aid, manual)
     val context = LocalContext.current
 
     val nearBottom by remember {
@@ -706,9 +514,6 @@ private fun DetailContent(
     val scope = rememberCoroutineScope()
     val showScrollToTop by remember {
         derivedStateOf { listState.firstVisibleItemIndex >= 6 }
-    }
-    val showScrollToComments by remember {
-        derivedStateOf { listState.firstVisibleItemIndex < 4 }
     }
 
     fun toggleRepliesWithAnchor(rpid: Long) {
@@ -734,458 +539,158 @@ private fun DetailContent(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (videoInfo != null) {
-                item {
-                    AsyncImage(
-                        model = fixPic(videoInfo.pic),
-                        contentDescription = videoInfo.title,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(200.dp),
-                        contentScale = ContentScale.Crop
-                    )
-                }
-
-                item {
-                    SelectionContainer {
-                        Text(
-                            text = videoInfo.title,
-                            style = MaterialTheme.typography.headlineSmall
-                        )
+            item(key = "comments_header") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(3 to "热门", 2 to "最新").forEach { (mode, name) ->
+                        val active = state.commentSortMode == mode
+                        TextButton(
+                            onClick = { viewModel.setCommentSort(videoInfo.aid, mode) },
+                            colors = ButtonDefaults.textButtonColors(
+                                containerColor = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        ) { Text(name) }
                     }
                 }
-
+            }
+            if (state.loadingComments) {
+                item { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
+            } else if (pinnedComments.isEmpty() && comments.isNullOrEmpty()) {
                 item {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        DismissSelectionClickable(
-                            modifier = Modifier.weight(1f),
-                            onClick = { onUploaderClick(videoInfo.owner.mid) }
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                            AsyncImage(
-                                model = fixPic(videoInfo.owner.face),
-                                contentDescription = videoInfo.owner.name,
-                                modifier = Modifier.size(40.dp),
-                                contentScale = ContentScale.Crop
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            SelectionContainer {
-                                Text(
-                                    text = videoInfo.owner.name,
-                                    style = MaterialTheme.typography.bodyLarge
+                    if (comments == null) {
+                        TextButton(onClick = { viewModel.setCommentSort(videoInfo.aid, state.commentSortMode) }) {
+                            Text("加载失败，点击重试")
+                        }
+                    } else Text("暂无评论", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
+            if (pinnedComments.isNotEmpty()) {
+                pinnedComments.forEach { comment ->
+                    val rpid = comment.rpid
+                    val thread = replyThreads[rpid]
+                    val isExpanded = rpid in expandedReplies
+                    item(key = "pinned_$rpid") {
+                        CommentCard(
+                            comment = comment,
+                            thread = thread,
+                            isExpanded = isExpanded,
+                            isPinned = true,
+                            isLiked = comment.action == 1,
+                            isTogglingLike = comment.rpid in togglingLikes,
+                            onToggle = { toggleRepliesWithAnchor(rpid) },
+                            onUserClick = onUserClick,
+                            onOpenNote = onOpenNote,
+                            onToggleLike = {
+                                if (isLoggedIn) onToggleCommentLike(comment.rpid)
+                                else Toast.makeText(context, "请先登录", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                    }
+                    if (isExpanded && thread != null) {
+                        thread.items.forEach { reply ->
+                            item(key = "pinned_r_$rpid:${reply.rpid}") {
+                                ReplyRow(
+                                    reply = reply,
+                                    onUserClick = onUserClick,
+                                    onOpenNote = onOpenNote,
+                                    isLiked = reply.action == 1,
+                                    isTogglingLike = reply.rpid in togglingLikes,
+                                    onToggleLike = {
+                                        if (isLoggedIn) onToggleCommentLike(reply.rpid)
+                                        else Toast.makeText(context, "请先登录", Toast.LENGTH_SHORT).show()
+                                    }
                                 )
                             }
-                            }
                         }
-                        if (isLoggedIn) {
+                        item(key = "pinned_collapse_$rpid") {
                             TextButton(
-                                onClick = { onFollowUploader(videoInfo.owner.mid) },
-                                enabled = !isTogglingFollow && !followStatusLoading,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                onClick = { toggleRepliesWithAnchor(rpid) },
+                                modifier = Modifier.padding(start = 32.dp)
                             ) {
-                                if (followStatusLoading) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    Text(
-                                        text = followButtonLabel(isFollowed),
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                }
-                            }
-                        }
-                        Button(onClick = onPlay) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("播放")
-                        }
-                    }
-                }
-
-                item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        StatChip("播放", formatCount(videoInfo.stat.view))
-                        StatChip("点赞", formatCount(videoInfo.stat.like))
-                        StatChip("弹幕", formatCount(videoInfo.stat.danmaku))
-                        StatChip("评论", formatCount(videoInfo.stat.reply))
-                    }
-                }
-
-                item {
-                    val dateStr = formatPubdate(videoInfo.pubdate)
-                    Text(
-                        text = "发布日期：$dateStr",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                item {
-                    var expanded by remember { mutableStateOf(false) }
-                    var isTruncated by remember { mutableStateOf(false) }
-
-                    Column {
-                        SelectionContainer {
-                            Text(
-                                text = videoInfo.desc,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = if (expanded) Int.MAX_VALUE else 3,
-                                overflow = TextOverflow.Ellipsis,
-                                onTextLayout = { if (!expanded) isTruncated = it.hasVisualOverflow }
-                            )
-                        }
-                        if (isTruncated) {
-                            TextButton(onClick = { expanded = !expanded }) {
-                                Text(if (expanded) "收起" else "展开全部")
+                                Text("收起回复")
                             }
                         }
                     }
                 }
+            }
 
-                item {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = onToggleFavorite,
-                            enabled = favoriteButtonEnabled(
-                                isToggling = isTogglingFavorite,
-                                loading = favStatusLoading
-                            )
-                        ) {
-                            if (favStatusLoading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(24.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = if (isFavorited) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                    contentDescription = if (isFavorited) "取消收藏" else "收藏",
-                                    tint = if (isFavorited) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+            if (comments != null) {
+                comments.forEach { comment ->
+                    val rpid = comment.rpid
+                    val thread = replyThreads[rpid]
+                    val isExpanded = rpid in expandedReplies
+
+                    item(key = rpid) {
+                        CommentCard(
+                            comment = comment,
+                            thread = thread,
+                            isExpanded = isExpanded,
+                            isPinned = false,
+                            isLiked = comment.action == 1,
+                            isTogglingLike = comment.rpid in togglingLikes,
+                            onToggle = { toggleRepliesWithAnchor(rpid) },
+                            onUserClick = onUserClick,
+                            onOpenNote = onOpenNote,
+                            onToggleLike = {
+                                if (isLoggedIn) onToggleCommentLike(comment.rpid)
+                                else Toast.makeText(context, "请先登录", Toast.LENGTH_SHORT).show()
                             }
-                        }
-                        Text(
-                            text = formatCount(favoriteCount),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        IconButton(onClick = onDownload) {
-                            Icon(
-                                imageVector = Icons.Outlined.FileDownload,
-                                contentDescription = "下载",
-                                modifier = Modifier.size(26.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(modifier = Modifier.weight(1f))
-                        IconButton(onClick = {
-                            val title = videoInfo.title
-                            val url = "https://www.bilibili.com/video/${videoInfo.bvid}"
-                            val shareText = "【$title】$url"
-                            val intent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, shareText)
-                            }
-                            try {
-                                context.startActivity(Intent.createChooser(intent, "分享到"))
-                            } catch (e: Exception) {
-                                Toast.makeText(context, "未找到可分享的应用", Toast.LENGTH_SHORT).show()
-                            }
-                        }) {
-                            Icon(
-                                imageVector = Icons.Outlined.Share,
-                                contentDescription = "分享",
-                                modifier = Modifier.size(24.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
                     }
-                }
 
-                if (ugcSeason != null) {
-                    item(key = "ugc_season") {
-                        val totalEpisodes = collectionMeta?.total
-                            ?: ugcSeason.sections?.sumOf { it.episodes?.size ?: 0 } ?: 0
-                        val mid = videoInfo?.owner?.mid
-                        val seasonId = ugcSeason.id
-
-                        var showCollectionSheet by remember { mutableStateOf(false) }
-
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    if (mid != null && seasonId > 0) {
-                                        showCollectionSheet = true
+                    if (isExpanded && thread != null) {
+                        thread.items.forEach { reply ->
+                            item(key = "r_$rpid:${reply.rpid}") {
+                                ReplyRow(
+                                    reply = reply,
+                                    onUserClick = onUserClick,
+                                    onOpenNote = onOpenNote,
+                                    isLiked = reply.action == 1,
+                                    isTogglingLike = reply.rpid in togglingLikes,
+                                    onToggleLike = {
+                                        if (isLoggedIn) onToggleCommentLike(reply.rpid)
+                                        else Toast.makeText(context, "请先登录", Toast.LENGTH_SHORT).show()
                                     }
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                )
+                            }
+                        }
+                        item(key = "collapse_$rpid") {
+                            TextButton(
+                                onClick = { toggleRepliesWithAnchor(rpid) },
+                                modifier = Modifier.padding(start = 32.dp)
                             ) {
-                                Icon(
-                                    Icons.AutoMirrored.Outlined.PlaylistPlay,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "合集：${ugcSeason.title}",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (totalEpisodes > 0) {
-                                    Text(
-                                        text = "${totalEpisodes}集",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-
-                        if (showCollectionSheet && mid != null && seasonId > 0) {
-                            // Full episode list from ugcSeason (already loaded with videoInfo)
-                            val allEpisodes = remember(ugcSeason) {
-                                ugcSeason.sections?.flatMap { section ->
-                                    section.episodes?.map { ep ->
-                                        SeasonArchiveItem(
-                                            bvid = ep.bvid,
-                                            title = ep.arc?.title ?: ep.title,
-                                            pic = ep.arc?.pic ?: "",
-                                            duration = ep.arc?.duration ?: ep.page?.duration ?: 0,
-                                            pubdate = ep.arc?.pubdate ?: 0,
-                                            stat = ep.arc?.stat
-                                        )
-                                    } ?: emptyList()
-                                } ?: emptyList()
-                            }
-                            CollectionBottomSheet(
-                                seasonTitle = ugcSeason.title,
-                                episodes = allEpisodes,
-                                currentBvid = videoInfo?.bvid ?: "",
-                                onDismiss = { showCollectionSheet = false },
-                                onEpisodeClick = { bvid ->
-                                    showCollectionSheet = false
-                                    if (bvid.isNotBlank() && bvid != videoInfo?.bvid) {
-                                        onCollectionVideoClick(bvid)
-                                    }
-                                }
-                            )
-                        }
-                    }
-                }
-
-                item(key = "comments_header") {
-                    Column {
-                        Text(
-                            text = "评论 (${videoInfo.stat.reply})",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = commentSortMode == 3,
-                                onClick = { onSortComments(3) },
-                                label = { Text("热门") }
-                            )
-                            FilterChip(
-                                selected = commentSortMode == 2,
-                                onClick = { onSortComments(2) },
-                                label = { Text("最新") }
-                            )
-                        }
-                    }
-                }
-
-                if (loadingComments) {
-                    item(key = "comments_loading") {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(Modifier.size(24.dp))
-                        }
-                    }
-                }
-
-                if (pinnedComments.isNotEmpty()) {
-                    pinnedComments.forEach { comment ->
-                        val rpid = comment.rpid
-                        val thread = replyThreads[rpid]
-                        val isExpanded = rpid in expandedReplies
-                        item(key = "pinned_$rpid") {
-                            CommentCard(
-                                comment = comment,
-                                thread = thread,
-                                isExpanded = isExpanded,
-                                isPinned = true,
-                                isLiked = comment.action == 1,
-                                isTogglingLike = comment.rpid in togglingLikes,
-                                onToggle = { toggleRepliesWithAnchor(rpid) },
-                                onUserClick = onUserClick,
-                                onOpenNote = onOpenNote,
-                                onToggleLike = {
-                                    if (isLoggedIn) onToggleCommentLike(comment.rpid)
-                                    else Toast.makeText(context, "请先登录", Toast.LENGTH_SHORT).show()
-                                }
-                            )
-                        }
-                        if (isExpanded && thread != null) {
-                            thread.items.forEach { reply ->
-                                item(key = "pinned_r_$rpid:${reply.rpid}") {
-                                    ReplyRow(
-                                        reply = reply,
-                                        onUserClick = onUserClick,
-                                        onOpenNote = onOpenNote,
-                                        isLiked = reply.action == 1,
-                                        isTogglingLike = reply.rpid in togglingLikes,
-                                        onToggleLike = {
-                                            if (isLoggedIn) onToggleCommentLike(reply.rpid)
-                                            else Toast.makeText(context, "请先登录", Toast.LENGTH_SHORT).show()
-                                        }
-                                    )
-                                }
-                            }
-                            item(key = "pinned_collapse_$rpid") {
-                                TextButton(
-                                    onClick = { toggleRepliesWithAnchor(rpid) },
-                                    modifier = Modifier.padding(start = 32.dp)
-                                ) {
-                                    Text("收起回复")
-                                }
+                                Text("收起回复")
                             }
                         }
                     }
                 }
+            }
 
-                if (comments != null) {
-                    comments.forEach { comment ->
-                        val rpid = comment.rpid
-                        val thread = replyThreads[rpid]
-                        val isExpanded = rpid in expandedReplies
-
-                        item(key = rpid) {
-                            CommentCard(
-                                comment = comment,
-                                thread = thread,
-                                isExpanded = isExpanded,
-                                isPinned = false,
-                                isLiked = comment.action == 1,
-                                isTogglingLike = comment.rpid in togglingLikes,
-                                onToggle = { toggleRepliesWithAnchor(rpid) },
-                                onUserClick = onUserClick,
-                                onOpenNote = onOpenNote,
-                                onToggleLike = {
-                                    if (isLoggedIn) onToggleCommentLike(comment.rpid)
-                                    else Toast.makeText(context, "请先登录", Toast.LENGTH_SHORT).show()
-                                }
-                            )
-                        }
-
-                        if (isExpanded && thread != null) {
-                            thread.items.forEach { reply ->
-                                item(key = "r_$rpid:${reply.rpid}") {
-                                    ReplyRow(
-                                        reply = reply,
-                                        onUserClick = onUserClick,
-                                        onOpenNote = onOpenNote,
-                                        isLiked = reply.action == 1,
-                                        isTogglingLike = reply.rpid in togglingLikes,
-                                        onToggleLike = {
-                                            if (isLoggedIn) onToggleCommentLike(reply.rpid)
-                                            else Toast.makeText(context, "请先登录", Toast.LENGTH_SHORT).show()
-                                        }
-                                    )
-                                }
-                            }
-                            item(key = "collapse_$rpid") {
-                                TextButton(
-                                    onClick = { toggleRepliesWithAnchor(rpid) },
-                                    modifier = Modifier.padding(start = 32.dp)
-                                ) {
-                                    Text("收起回复")
-                                }
-                            }
-                        }
-                    }
-                }
-
-                item(key = "bottom") {
-                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        when {
-                            loadingMore -> CircularProgressIndicator(Modifier.size(24.dp))
-                            hasMoreComments -> TextButton(onClick = { onLoadMoreComments(true) }) {
-                                Text(if (commentPageFailed) "加载失败，点击重试" else "加载更多评论", style = MaterialTheme.typography.bodySmall)
-                            }
+            item(key = "bottom") {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    when {
+                        loadingMore -> CircularProgressIndicator(Modifier.size(24.dp))
+                        hasMoreComments -> TextButton(onClick = { onLoadMoreComments(true) }) {
+                            Text(if (commentPageFailed) "加载失败，点击重试" else "加载更多评论", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
             }
         }
-
-        if (videoInfo == null) {
-            when {
-                isLoading -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator()
-                    }
-                }
-                error != null -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("加载失败：$error")
-                    }
-                }
-            }
-        } else {
-            if (showScrollToTop) {
-                FloatingActionButton(
-                    onClick = { scope.launch { listState.scrollToItem(0) } },
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(16.dp),
-                    containerColor = MaterialTheme.colorScheme.primaryContainer
-                ) {
-                    Icon(Icons.Default.KeyboardArrowUp, contentDescription = "回到顶部")
-                }
-            }
-
-            if (showScrollToComments) {
-                FloatingActionButton(
-                    onClick = { scope.launch { listState.scrollToItem(commentsHeaderIndex(ugcSeason != null)) } },
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(16.dp),
-                    containerColor = MaterialTheme.colorScheme.primaryContainer
-                ) {
-                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = "跳至评论区")
-                }
-            }
+        if (showScrollToTop) {
+            SmallFloatingActionButton(
+                onClick = { scope.launch { listState.scrollToItem(0) } },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
+            ) { Icon(Icons.Default.KeyboardArrowUp, "回到顶部") }
         }
     }
 }
@@ -1209,15 +714,15 @@ private fun CommentCard(
         modifier = Modifier.fillMaxWidth(),
         onClick = if (comment.rcount > 0) ({ onToggle() }) else null,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant
+            containerColor = MaterialTheme.colorScheme.surface
         )
     ) {
-        Column(modifier = Modifier.padding(8.dp)) {
+        Column(modifier = Modifier.padding(vertical = 8.dp)) {
             Row {
                 AsyncImage(
                     model = fixPic(comment.member.avatar),
                     contentDescription = comment.member.uname,
-                    modifier = Modifier.size(32.dp),
+                    modifier = Modifier.size(38.dp).clip(CircleShape),
                     contentScale = ContentScale.Crop
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -1274,7 +779,7 @@ private fun CommentCard(
                         CommentText(
                             message = comment.getNotePreview(),
                             emote = comment.content.emote,
-                            style = MaterialTheme.typography.bodySmall
+                            style = MaterialTheme.typography.bodyMedium
                         )
                     }
                     comment.content.pictures?.let { pictures ->
@@ -1654,24 +1159,9 @@ private fun ViewerActionButton(
     }
 }
 
-@Composable
-private fun StatChip(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleSmall
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CollectionBottomSheet(
+internal fun CollectionBottomSheet(
     seasonTitle: String,
     episodes: List<SeasonArchiveItem>,
     currentBvid: String,

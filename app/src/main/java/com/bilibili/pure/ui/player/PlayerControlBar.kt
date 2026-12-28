@@ -78,7 +78,8 @@ class PlayerControlBar(
         newSubtitleEnabled: Boolean,
         newDanmakuEnabled: Boolean,
         newDanmakuAvailable: Boolean,
-        newAudioAvailable: Boolean
+        newAudioAvailable: Boolean,
+        compact: Boolean
     ) {
         availableQualities = newQualities
         availableSubtitles = newSubtitles
@@ -90,14 +91,16 @@ class PlayerControlBar(
         speedButton?.setTextIfChanged(PlayerPanelConfig.formatSpeed(newSpeed))
         applyDanmakuButtonState()
 
+        // 窄窗保留内置播放与全屏键，其他选项从右上角播放设置进入。
+        speedButton?.setVisibilityIfChanged(if (compact) View.GONE else View.VISIBLE)
         val qb = qualityButton ?: return
-        qb.setVisibilityIfChanged(if (newQuality != null) View.VISIBLE else View.GONE)
+        qb.setVisibilityIfChanged(if (!compact && newQuality != null) View.VISIBLE else View.GONE)
         qb.setTextIfChanged(newQuality?.description ?: "画质")
         qb.contentDescription = newQuality?.let { "画质，${it.description}" } ?: "画质"
         qb.isClickable = newQualities.size > 1
 
         val sb = subtitleButton ?: return
-        if (newSubtitles.isEmpty()) {
+        if (compact || newSubtitles.isEmpty()) {
             sb.setVisibilityIfChanged(View.GONE)
         } else {
             sb.setVisibilityIfChanged(View.VISIBLE)
@@ -111,8 +114,8 @@ class PlayerControlBar(
             )
         }
 
-        danmakuButton?.setVisibilityIfChanged(if (newDanmakuAvailable) View.VISIBLE else View.GONE)
-        audioButton?.setVisibilityIfChanged(if (newAudioAvailable) View.VISIBLE else View.GONE)
+        danmakuButton?.setVisibilityIfChanged(if (!compact && newDanmakuAvailable) View.VISIBLE else View.GONE)
+        audioButton?.setVisibilityIfChanged(if (!compact && newAudioAvailable) View.VISIBLE else View.GONE)
     }
 
     fun setSpeedLabel(speed: Float) {
@@ -136,7 +139,7 @@ class PlayerControlBar(
         val btnMargin = (2 * density).toInt()
 
         return TextView(ctx).apply {
-            text = "弹"
+            text = "弹幕"
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
@@ -258,7 +261,7 @@ class PlayerControlBar(
     }
 
     private companion object {
-        const val DANMAKU_ACTIVE_COLOR = 0xFFD0BCFF.toInt()
+        const val DANMAKU_ACTIVE_COLOR = 0xFFFA407A.toInt()
         const val DANMAKU_INACTIVE_COLOR = 0x61FFFFFF
     }
 }

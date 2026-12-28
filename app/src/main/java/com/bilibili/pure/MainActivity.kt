@@ -12,11 +12,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -40,7 +39,7 @@ import com.bilibili.pure.ui.history.HistoryScreen
 import com.bilibili.pure.ui.login.LoginScreen
 import com.bilibili.pure.ui.navigation.Routes
 import com.bilibili.pure.ui.navigation.Screen
-import com.bilibili.pure.ui.navigation.bottomNavItems
+import com.bilibili.pure.ui.navigation.railItems
 import com.bilibili.pure.ui.player.PlayerScreen
 import com.bilibili.pure.ui.player.PlaybackSource
 import com.bilibili.pure.ui.profile.ProfileScreen
@@ -125,238 +124,237 @@ fun MainScreen(
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
 
+    fun openTab(destination: Screen) {
+        // 读取点击当下的目的地。NavHost 保存的回调可能早于当前导航栈。
+        val current = navController.currentDestination?.route
+        if (current == destination.route) return
+        val saveTab = railItems.any { it.route == current }
+        if (destination == Screen.Search) {
+            navController.popBackStack(Screen.Search.route, inclusive = false, saveState = saveTab)
+            return
+        }
+        navController.navigate(destination.route) {
+            popUpTo(navController.graph.findStartDestination().id) { saveState = saveTab }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    fun resetAccountTabs() {
+        railItems.filterNot { it == Screen.Search }.forEach {
+            navController.clearBackStack(it.route)
+        }
+        navController.navigate(Screen.Profile.route) {
+            popUpTo(navController.graph.findStartDestination().id)
+            launchSingleTop = true
+        }
+    }
+
     val openDownloadsTrigger by openDownloadsRequest.collectAsState()
     var handledOpenDownloads by remember { mutableStateOf(0) }
     LaunchedEffect(openDownloadsTrigger) {
         if (openDownloadsTrigger != handledOpenDownloads) {
             handledOpenDownloads = openDownloadsTrigger
-            navController.navigate(Routes.DOWNLOADS) {
-                popUpTo(navController.graph.findStartDestination().id) {
-                    saveState = true
-                }
-                launchSingleTop = true
-                restoreState = true
-            }
+            openTab(Screen.Downloads)
         }
     }
-
-    val showBottomBar = currentDestination?.route in listOf(
-        Screen.Search.route,
-        Screen.Profile.route
-    )
 
     val updateScope = rememberCoroutineScope()
     val updateFlow = remember(updateScope, graph) { graph.createUpdateFlow(updateScope) }
     LaunchedEffect(Unit) {
-        updateFlow.startCheck(CheckMode.Auto)
+        if (!BuildConfig.APPLICATION_ID.endsWith(".preview")) updateFlow.startCheck(CheckMode.Auto)
     }
 
-    Scaffold(
-        bottomBar = {
-            if (showBottomBar) {
-                NavigationBar {
-                    bottomNavItems.forEach { screen ->
-                        NavigationBarItem(
-                            icon = { Icon(screen.icon, contentDescription = screen.label) },
-                            label = { Text(screen.label) },
-                            selected = currentDestination?.hierarchy?.any {
-                                it.route == screen.route
-                            } == true,
-                            onClick = {
-                                navController.navigate(screen.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-        }
-    ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = Screen.Search.route,
-            modifier = Modifier.padding(innerPadding)
-        ) {
-            composable(Screen.Search.route) {
-                SearchScreen(
-                    onVideoClick = { bvid ->
-                        navController.navigate(Routes.detail(bvid))
-                    }
-                )
-            }
-
-            composable(Screen.Profile.route) {
-                ProfileScreen(
-                    onLoginClick = { navController.navigate(Routes.LOGIN) },
-                    onHistoryClick = { navController.navigate(Routes.HISTORY) },
-                    onFavoritesClick = { navController.navigate(Routes.FAVORITES) },
-                    onFollowingClick = { navController.navigate(Routes.FOLLOWING) },
-                    onDownloadsClick = { navController.navigate(Routes.DOWNLOADS) },
-                    onSettingsClick = { navController.navigate(Routes.SETTINGS) }
-                )
-            }
-
-            composable(
-                route = Routes.DETAIL,
-                arguments = listOf(navArgument("bvid") { type = NavType.StringType })
-            ) { backStackEntry ->
-                val bvid = backStackEntry.arguments?.getString("bvid") ?: return@composable
-                DetailScreen(
-                    bvid = bvid,
-                    onBack = { navController.popBackStack() },
-                    onPlay = { b, approved ->
-                        navController.navigate(Routes.player(b, mobileApproved = approved))
-                    },
-                    onUploaderClick = { mid -> navController.navigate(Routes.channel(mid)) },
-                    onUserClick = { mid -> navController.navigate(Routes.channel(mid)) },
-                    onCollectionVideoClick = { b -> navController.navigate(Routes.detail(b)) },
-                    onOpenNote = { cvid -> navController.navigate(Routes.note(cvid)) }
-                )
-            }
-
-            composable(
-                route = Routes.PLAYER,
-                arguments = listOf(
-                    navArgument("bvid") { type = NavType.StringType },
-                    navArgument("mobileApproved") { type = NavType.BoolType; defaultValue = false }
-                ),
-                popExitTransition = { slideOutHorizontally { it } }
-            ) { backStackEntry ->
-                val bvid = backStackEntry.arguments?.getString("bvid") ?: return@composable
-                PlayerScreen(
-                    mediaClient = graph.mediaClient,
-                    bvid = bvid,
-                    onBack = { navController.popBackStack() },
-                    source = PlaybackSource.ONLINE,
-                    mobilePlaybackApproved = backStackEntry.arguments?.getBoolean("mobileApproved") == true
-                )
-            }
-
-            composable(
-                route = Routes.PLAYER_CID,
-                arguments = listOf(
-                    navArgument("bvid") { type = NavType.StringType },
-                    navArgument("cid") { type = NavType.LongType },
-                    navArgument("mobileApproved") { type = NavType.BoolType; defaultValue = false }
-                ),
-                popExitTransition = { slideOutHorizontally { it } }
-            ) { backStackEntry ->
-                val bvid = backStackEntry.arguments?.getString("bvid") ?: return@composable
-                val cid = backStackEntry.arguments?.getLong("cid") ?: 0L
-                PlayerScreen(
-                    mediaClient = graph.mediaClient,
-                    bvid = bvid,
-                    onBack = { navController.popBackStack() },
-                    startCid = if (cid != 0L) cid else null,
-                    source = PlaybackSource.ONLINE,
-                    mobilePlaybackApproved = backStackEntry.arguments?.getBoolean("mobileApproved") == true
-                )
-            }
-
-            composable(
-                route = Routes.DOWNLOAD_PLAY,
-                arguments = listOf(
-                    navArgument("bvid") { type = NavType.StringType },
-                    navArgument("cid") { type = NavType.LongType }
-                ),
-                popExitTransition = { slideOutHorizontally { it } }
-            ) { backStackEntry ->
-                val bvid = backStackEntry.arguments?.getString("bvid") ?: return@composable
-                val cid = backStackEntry.arguments?.getLong("cid") ?: 0L
-                PlayerScreen(
-                    mediaClient = graph.mediaClient,
-                    bvid = bvid,
-                    onBack = { navController.popBackStack() },
-                    startCid = if (cid != 0L) cid else null,
-                    source = PlaybackSource.LOCAL
-                )
-            }
-
-            composable(route = Routes.LOGIN) {
-                LoginScreen(
-                    onBack = { navController.popBackStack() },
-                    onLoginSuccess = {
-                        navController.navigate(Screen.Profile.route) {
-                            popUpTo(Routes.LOGIN) { inclusive = true }
+    Surface(modifier = Modifier.fillMaxSize()) {
+        AdaptiveShell(currentDestination?.route, ::openTab) {
+            NavHost(
+                navController = navController,
+                startDestination = Screen.Search.route,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                composable(Screen.Search.route) {
+                    SearchScreen(
+                        onProfile = { openTab(Screen.Profile) },
+                        recent = graph.recent.read(),
+                        onSettings = { navController.navigate(Routes.SETTINGS) },
+                        onVideoClick = { bvid ->
+                            navController.navigate(Routes.detail(bvid))
                         }
-                    }
-                )
-            }
+                    )
+                }
 
-            composable(route = Routes.HISTORY) {
-                HistoryScreen(
-                    onBack = { navController.popBackStack() },
-                    onVideoClick = { bvid ->
-                        navController.navigate(Routes.detail(bvid))
-                    }
-                )
-            }
+                composable(Screen.Profile.route) {
+                    ProfileScreen(
+                        recent = graph.recent.read(),
+                        onVideo = { navController.navigate(Routes.detail(it)) },
+                        onLoginClick = { navController.navigate(Routes.LOGIN) },
+                        onLogout = ::resetAccountTabs,
+                        onHistoryClick = { openTab(Screen.History) },
+                        onFavoritesClick = { navController.navigate(Routes.FAVORITES) },
+                        onFollowingClick = { navController.navigate(Routes.FOLLOWING) },
+                        onDownloadsClick = { openTab(Screen.Downloads) },
+                        onSettingsClick = { navController.navigate(Routes.SETTINGS) }
+                    )
+                }
 
-            composable(route = Routes.FAVORITES) {
-                FavoritesScreen(
-                    onBack = { navController.popBackStack() },
-                    onVideoClick = { bvid ->
-                        navController.navigate(Routes.detail(bvid))
-                    }
-                )
-            }
+                composable(
+                    route = Routes.DETAIL,
+                    arguments = listOf(navArgument("bvid") { type = NavType.StringType })
+                ) { backStackEntry ->
+                    val bvid = backStackEntry.arguments?.getString("bvid") ?: return@composable
+                    DetailScreen(
+                        bvid = bvid,
+                        onBack = { navController.popBackStack() },
+                        mediaClient = graph.mediaClient,
+                        onUploaderClick = { mid -> navController.navigate(Routes.channel(mid)) },
+                        onUserClick = { mid -> navController.navigate(Routes.channel(mid)) },
+                        onCollectionVideoClick = { b -> navController.navigate(Routes.detail(b)) },
+                        onOpenNote = { cvid -> navController.navigate(Routes.note(cvid)) }
+                    )
+                }
 
-            composable(route = Routes.FOLLOWING) {
-                FollowingListScreen(
-                    onBack = { navController.popBackStack() },
-                    onUploaderClick = { mid ->
-                        navController.navigate(Routes.channel(mid))
-                    }
-                )
-            }
+                composable(
+                    route = Routes.PLAYER,
+                    arguments = listOf(
+                        navArgument("bvid") { type = NavType.StringType },
+                        navArgument("mobileApproved") { type = NavType.BoolType; defaultValue = false }
+                    ),
+                    popExitTransition = { slideOutHorizontally { it } }
+                ) { backStackEntry ->
+                    val bvid = backStackEntry.arguments?.getString("bvid") ?: return@composable
+                    PlayerScreen(
+                        mediaClient = graph.mediaClient,
+                        bvid = bvid,
+                        onBack = { navController.popBackStack() },
+                        source = PlaybackSource.ONLINE,
+                        mobilePlaybackApproved = backStackEntry.arguments?.getBoolean("mobileApproved") == true
+                    )
+                }
 
-            composable(route = Routes.DOWNLOADS) {
-                DownloadsScreen(
-                    onBack = { navController.popBackStack() },
-                    onPlay = { bvid, cid ->
-                        navController.navigate(Routes.downloadPlay(bvid, cid))
-                    },
-                    onDetail = { bvid ->
-                        navController.navigate(Routes.detail(bvid))
-                    }
-                )
-            }
+                composable(
+                    route = Routes.PLAYER_CID,
+                    arguments = listOf(
+                        navArgument("bvid") { type = NavType.StringType },
+                        navArgument("cid") { type = NavType.LongType },
+                        navArgument("mobileApproved") { type = NavType.BoolType; defaultValue = false }
+                    ),
+                    popExitTransition = { slideOutHorizontally { it } }
+                ) { backStackEntry ->
+                    val bvid = backStackEntry.arguments?.getString("bvid") ?: return@composable
+                    val cid = backStackEntry.arguments?.getLong("cid") ?: 0L
+                    PlayerScreen(
+                        mediaClient = graph.mediaClient,
+                        bvid = bvid,
+                        onBack = { navController.popBackStack() },
+                        startCid = if (cid != 0L) cid else null,
+                        source = PlaybackSource.ONLINE,
+                        mobilePlaybackApproved = backStackEntry.arguments?.getBoolean("mobileApproved") == true
+                    )
+                }
 
-            composable(route = Routes.SETTINGS) {
-                SettingsScreen(
-                    onBack = { navController.popBackStack() }
-                )
-            }
+                composable(
+                    route = Routes.DOWNLOAD_PLAY,
+                    arguments = listOf(
+                        navArgument("bvid") { type = NavType.StringType },
+                        navArgument("cid") { type = NavType.LongType }
+                    ),
+                    popExitTransition = { slideOutHorizontally { it } }
+                ) { backStackEntry ->
+                    val bvid = backStackEntry.arguments?.getString("bvid") ?: return@composable
+                    val cid = backStackEntry.arguments?.getLong("cid") ?: 0L
+                    PlayerScreen(
+                        mediaClient = graph.mediaClient,
+                        bvid = bvid,
+                        onBack = { navController.popBackStack() },
+                        startCid = if (cid != 0L) cid else null,
+                        source = PlaybackSource.LOCAL
+                    )
+                }
 
-            composable(
-                route = Routes.NOTE,
-                arguments = listOf(navArgument("cvid") { type = NavType.StringType })
-            ) { backStackEntry ->
-                val cvid = backStackEntry.arguments?.getString("cvid") ?: return@composable
-                NoteScreen(
-                    repository = graph.comments,
-                    cvid = cvid,
-                    onBack = { navController.popBackStack() }
-                )
-            }
+                composable(route = Routes.LOGIN) {
+                    LoginScreen(
+                        onBack = { navController.popBackStack() },
+                        onLoginSuccess = ::resetAccountTabs
+                    )
+                }
 
-            composable(
-                route = Routes.CHANNEL,
-                arguments = listOf(navArgument("mid") { type = NavType.LongType })
-            ) { backStackEntry ->
-                val mid = backStackEntry.arguments?.getLong("mid") ?: return@composable
-                ChannelScreen(
-                    mid = mid,
-                    onBack = { navController.popBackStack() },
-                    onVideoClick = { bvid ->
-                        navController.navigate(Routes.detail(bvid))
-                    }
-                )
+                composable(route = Routes.HISTORY) {
+                    HistoryScreen(
+                        loggedIn = graph.loggedIn,
+                        recent = graph.recent.read(),
+                        clearRecent = graph.recent::clear,
+                        onLogin = { navController.navigate(Routes.LOGIN) },
+                        onBack = { navController.popBackStack() },
+                        onVideoClick = { bvid ->
+                            navController.navigate(Routes.detail(bvid))
+                        }
+                    )
+                }
+
+                composable(route = Routes.FAVORITES) {
+                    FavoritesScreen(
+                        loggedIn = graph.loggedIn,
+                        onLogin = { navController.navigate(Routes.LOGIN) },
+                        onBack = { navController.popBackStack() },
+                        onVideoClick = { bvid ->
+                            navController.navigate(Routes.detail(bvid))
+                        }
+                    )
+                }
+
+                composable(route = Routes.FOLLOWING) {
+                    FollowingListScreen(
+                        onBack = { navController.popBackStack() },
+                        onUploaderClick = { mid ->
+                            navController.navigate(Routes.channel(mid))
+                        }
+                    )
+                }
+
+                composable(route = Routes.DOWNLOADS) {
+                    DownloadsScreen(
+                        onBack = { navController.popBackStack() },
+                        onPlay = { bvid, cid ->
+                            navController.navigate(Routes.downloadPlay(bvid, cid))
+                        },
+                        onDetail = { bvid ->
+                            navController.navigate(Routes.detail(bvid))
+                        }
+                    )
+                }
+
+                composable(route = Routes.SETTINGS) {
+                    SettingsScreen(
+                        recent = graph.recent.read(),
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(
+                    route = Routes.NOTE,
+                    arguments = listOf(navArgument("cvid") { type = NavType.StringType })
+                ) { backStackEntry ->
+                    val cvid = backStackEntry.arguments?.getString("cvid") ?: return@composable
+                    NoteScreen(
+                        repository = graph.comments,
+                        cvid = cvid,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(
+                    route = Routes.CHANNEL,
+                    arguments = listOf(navArgument("mid") { type = NavType.LongType })
+                ) { backStackEntry ->
+                    val mid = backStackEntry.arguments?.getLong("mid") ?: return@composable
+                    ChannelScreen(
+                        mid = mid,
+                        onBack = { navController.popBackStack() },
+                        onVideoClick = { bvid ->
+                            navController.navigate(Routes.detail(bvid))
+                        }
+                    )
+                }
             }
         }
     }
