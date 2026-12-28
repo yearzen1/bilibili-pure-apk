@@ -209,7 +209,9 @@ fun MainScreen(
                 DetailScreen(
                     bvid = bvid,
                     onBack = { navController.popBackStack() },
-                    onPlay = { b -> navController.navigate(Routes.player(b)) },
+                    onPlay = { b, approved ->
+                        navController.navigate(Routes.player(b, mobileApproved = approved))
+                    },
                     onUploaderClick = { mid -> navController.navigate(Routes.channel(mid)) },
                     onUserClick = { mid -> navController.navigate(Routes.channel(mid)) },
                     onCollectionVideoClick = { b -> navController.navigate(Routes.detail(b)) },
@@ -219,7 +221,10 @@ fun MainScreen(
 
             composable(
                 route = Routes.PLAYER,
-                arguments = listOf(navArgument("bvid") { type = NavType.StringType }),
+                arguments = listOf(
+                    navArgument("bvid") { type = NavType.StringType },
+                    navArgument("mobileApproved") { type = NavType.BoolType; defaultValue = false }
+                ),
                 popExitTransition = { slideOutHorizontally { it } }
             ) { backStackEntry ->
                 val bvid = backStackEntry.arguments?.getString("bvid") ?: return@composable
@@ -227,7 +232,8 @@ fun MainScreen(
                     mediaClient = graph.mediaClient,
                     bvid = bvid,
                     onBack = { navController.popBackStack() },
-                    source = PlaybackSource.ONLINE
+                    source = PlaybackSource.ONLINE,
+                    mobilePlaybackApproved = backStackEntry.arguments?.getBoolean("mobileApproved") == true
                 )
             }
 
@@ -235,7 +241,8 @@ fun MainScreen(
                 route = Routes.PLAYER_CID,
                 arguments = listOf(
                     navArgument("bvid") { type = NavType.StringType },
-                    navArgument("cid") { type = NavType.LongType }
+                    navArgument("cid") { type = NavType.LongType },
+                    navArgument("mobileApproved") { type = NavType.BoolType; defaultValue = false }
                 ),
                 popExitTransition = { slideOutHorizontally { it } }
             ) { backStackEntry ->
@@ -246,7 +253,8 @@ fun MainScreen(
                     bvid = bvid,
                     onBack = { navController.popBackStack() },
                     startCid = if (cid != 0L) cid else null,
-                    source = PlaybackSource.ONLINE
+                    source = PlaybackSource.ONLINE,
+                    mobilePlaybackApproved = backStackEntry.arguments?.getBoolean("mobileApproved") == true
                 )
             }
 

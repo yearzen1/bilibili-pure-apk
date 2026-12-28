@@ -88,7 +88,7 @@ class PlayerViewModel(
             val result = repository.getVideoInfo(bvid)
             if (!requests.acceptsEpisode(request)) return@launch
             val info = result.getOrElse { e ->
-                _uiState.value = PlayerUiState(isLoading = false, error = e.message ?: "加载失败")
+                _uiState.value = PlayerUiState(isLoading = false, error = e.message?.takeIf { it.isNotBlank() } ?: "加载失败")
                 return@launch
             }
             val list = onlinePlaylist(info, cid, preferences.lastCid(info.aid))
@@ -128,16 +128,21 @@ class PlayerViewModel(
         restoreDanmakuSegments(page.cid)
         loadPlayUrlDash(info.bvid, page.cid, request)
         loadSubtitles(info.aid, page.cid, request)
-        loadVideoShot(info.aid, page.cid)
+        loadVideoShot(info.aid, page.cid, request)
     }
 
     fun playbackFailed() {
+        if (_uiState.value.videoUrl != null) failEpisode("播放失败，请检查网络或本地文件后重试")
+    }
+
+    private fun failEpisode(message: String) {
         val state = _uiState.value
-        if (state.videoUrl == null) return
+        val page = state.currentPage ?: return
+        // 保留分 P 列表和重试目标，失效的音轨、字幕与异步请求不能覆盖错误页。
         requests.beginEpisode()
-        _uiState.value = state.copy(
-            videoUrl = null, error = "播放失败，请检查网络或本地文件后重试"
-        )
+        localCues = emptyMap()
+        qualities = null
+        _uiState.value = state.loadingEpisode(page).copy(isLoading = false, error = message)
     }
 
     fun selectQuality(quality: QualityOption) {
@@ -207,8 +212,13 @@ class PlayerViewModel(
         }
     }
 
-    fun reportProgress(aid: Long, cid: Long, progress: Long, duration: Long = 0L) {
-        preferences.report(aid, cid, progress, duration)
+    internal fun reportProgress(bound: BoundEpisode?, positionMs: Long, durationMs: Long) {
+        if (bound == null || bound.aid == 0L || positionMs <= 0L) return
+        preferences.report(
+            bound.aid, bound.cid,
+            (positionMs / 1000).coerceAtLeast(1),
+            (durationMs / 1000).coerceAtLeast(0)
+        )
     }
 
     private fun loadPlayUrlDash(bvid: String, cid: Long, request: Long) {
@@ -217,9 +227,7 @@ class PlayerViewModel(
             if (!requests.acceptsEpisode(request)) return@launch
             val media = result.getOrNull()?.let(::selectMedia)
             if (media == null) {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false, error = result.exceptionOrNull()?.message ?: "无法获取播放链接"
-                )
+                failEpisode(result.exceptionOrNull()?.message?.takeIf { it.isNotBlank() } ?: "没有可用的视频轨道，请重试")
                 return@launch
             }
             qualities = media.qualities
@@ -234,7 +242,7 @@ class PlayerViewModel(
         }
     }
 
-    private fun loadVideoShot(aid: Long, cid: Long) {
+    private fun loadVideoShot(aid: Long, cid: Long, request: Long) {
         videoShotCache[cid]?.let { cached ->
             _uiState.value = _uiState.value.copy(videoShot = cached)
             return
@@ -242,6 +250,7 @@ class PlayerViewModel(
         viewModelScope.launch {
             repository.getVideoShot(aid, cid)
                 .onSuccess { shot ->
+                    if (!requests.acceptsEpisode(request)) return@onSuccess
                     videoShotCache[cid] = shot
                     if (videoShotCache.size > MAX_VIDEO_SHOT_CACHE) {
                         videoShotCache.remove(videoShotCache.keys.first())

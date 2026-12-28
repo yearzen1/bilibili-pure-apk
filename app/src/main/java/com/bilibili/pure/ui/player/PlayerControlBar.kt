@@ -91,8 +91,10 @@ class PlayerControlBar(
         applyDanmakuButtonState()
 
         val qb = qualityButton ?: return
-        qb.setVisibilityIfChanged(if (newQualities.size > 1) View.VISIBLE else View.GONE)
-        qb.setTextIfChanged(currentQuality?.description ?: "画质")
+        qb.setVisibilityIfChanged(if (newQuality != null) View.VISIBLE else View.GONE)
+        qb.setTextIfChanged(newQuality?.description ?: "画质")
+        qb.contentDescription = newQuality?.let { "画质，${it.description}" } ?: "画质"
+        qb.isClickable = newQualities.size > 1
 
         val sb = subtitleButton ?: return
         if (newSubtitles.isEmpty()) {

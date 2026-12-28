@@ -25,15 +25,16 @@ internal fun rememberMedia3Playback(
     vm: PlayerViewModel,
     mediaClient: Call.Factory,
     state: PlayerUiState,
-    networkBlocked: Boolean
+    access: PlaybackAccess
 ): Media3Playback {
     val context = LocalContext.current
-    val media = remember(context, mediaClient, vm) { Media3Playback(context, mediaClient, vm) }
+    val media = remember(context, mediaClient, vm, access) { Media3Playback(context, mediaClient, vm, access) }
     DisposableEffect(media) {
         onDispose { media.release() }
     }
-    LaunchedEffect(media, state.episode, state.videoUrl, networkBlocked) {
-        media.bind(state, networkBlocked)
+    LaunchedEffect(media, state.episode, state.videoUrl, state.dashAudio, access.blocked) {
+        access.refresh()
+        media.bind(state, access.blocked)
     }
     LaunchedEffect(media, media.playing, media.boundEpisode) {
         if (media.playing) {
@@ -51,7 +52,8 @@ internal fun rememberMedia3Playback(
 internal class Media3Playback(
     context: Context,
     mediaClient: Call.Factory,
-    private val vm: PlayerViewModel
+    private val vm: PlayerViewModel,
+    private val access: PlaybackAccess
 ) : Player.Listener {
     private val sources = ProgressiveMediaSource.Factory(
         DefaultDataSource.Factory(context, OkHttpDataSource.Factory(mediaClient))
@@ -70,6 +72,7 @@ internal class Media3Playback(
         private set
     var playbackState by mutableIntStateOf(Player.STATE_IDLE)
         private set
+    private var boundUrl: String? = null
     var boundEpisode by mutableStateOf<BoundEpisode?>(null)
         private set
 
@@ -77,6 +80,7 @@ internal class Media3Playback(
         val episode = state.episode
         if (state.videoUrl == null || episode == null) {
             boundEpisode = null
+            boundUrl = null
             player.stop()
             player.clearMediaItems()
             return
@@ -89,6 +93,7 @@ internal class Media3Playback(
         val startAt = episode.startPositionMs(boundEpisode, player.currentPosition, state.resumePositionMs)
         player.setMediaSource(mediaSource(state.videoUrl, state.dashAudio?.getUrl()), startAt)
         boundEpisode = episode
+        boundUrl = state.videoUrl
         player.prepare()
     }
 
@@ -99,13 +104,7 @@ internal class Media3Playback(
     }
 
     fun reportBoundPosition() {
-        val bound = boundEpisode ?: return
-        if (bound.aid == 0L || player.currentPosition <= 0) return
-        vm.reportProgress(
-            bound.aid, bound.cid,
-            (player.currentPosition / 1000).coerceAtLeast(1),
-            (player.duration / 1000).coerceAtLeast(0)
-        )
+        vm.reportProgress(boundEpisode, player.currentPosition, player.duration)
     }
 
     override fun onPlaybackStateChanged(state: Int) {
@@ -113,15 +112,18 @@ internal class Media3Playback(
         if (state != Player.STATE_ENDED) return
         val bound = boundEpisode ?: return
         val current = vm.uiState.value
-        if (current.isLoading || current.episode != bound) return
+        if (current.isLoading || current.episode != bound || current.videoUrl != boundUrl) return
         reportBoundPosition()
         val index = current.pages.indexOfFirst { it.cid == bound.cid }
-        if (index >= 0) current.pages.getOrNull(index + 1)?.let(vm::selectPage)
+        if (index >= 0) current.pages.getOrNull(index + 1)?.let { next ->
+            access.request { vm.selectPage(next) }
+        }
     }
 
     override fun onPlayerError(error: PlaybackException) {
         Log.e("BiliPure", "Player: ${error.errorCodeName}")
-        if (boundEpisode != null && boundEpisode == vm.uiState.value.episode) {
+        val current = vm.uiState.value
+        if (boundEpisode != null && boundEpisode == current.episode && current.videoUrl == boundUrl) {
             reportBoundPosition()
             vm.playbackFailed()
         }
@@ -137,6 +139,14 @@ internal class Media3Playback(
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
         this.playWhenReady = playWhenReady
+        if (playWhenReady) {
+            // Media3 的硬件播放键等入口也需校验，不能仅依赖自定义按钮。
+            access.refresh()
+            if (access.blocked) {
+                player.pause()
+                access.request { player.play() }
+            }
+        }
     }
 
     fun release() {

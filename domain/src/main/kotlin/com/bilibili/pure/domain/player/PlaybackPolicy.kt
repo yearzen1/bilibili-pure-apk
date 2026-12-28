@@ -86,7 +86,8 @@ class VideoQualities(info: PlayUrlInfo) {
         val ids = (info.accept_quality.orEmpty() + streams.keys).distinct()
         ids.filter { it in streams }.map { id ->
             val stream = streams.getValue(id)
-            val label = labels[id] ?: if (stream.height > 0) "${stream.height}P" else "画质 $id"
+            val label = labels[id]?.takeIf { it.isNotBlank() }
+                ?: if (stream.height > 0) "${stream.height}P" else "画质 $id"
             QualityOption(id, label)
         }
     }

@@ -34,26 +34,25 @@ class WifiMonitor(context: Context) : com.bilibili.pure.domain.port.WifiPort {
         wasOnWifi = isConnected()
         cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                notifyWifiState(cm)
+                notifyWifiState()
             }
 
             override fun onLost(network: Network) {
-                notifyWifiState(cm)
+                notifyWifiState()
             }
 
             override fun onCapabilitiesChanged(
                 network: Network,
                 networkCapabilities: NetworkCapabilities
             ) {
-                notifyWifiState(cm)
+                notifyWifiState()
             }
         })
     }
 
-    private fun notifyWifiState(cm: ConnectivityManager) {
+    private fun notifyWifiState() {
         val isOnWifi = try {
-            val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+            isConnected()
         } catch (e: Exception) {
             Log.e(BilibiliApp.TAG, "WifiMonitor: capabilities check failed", e)
             return

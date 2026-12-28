@@ -54,12 +54,12 @@ import androidx.media3.ui.PlayerView
 import androidx.media3.ui.TimeBar
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bilibili.pure.BuildConfig
-import com.bilibili.pure.domain.player.needsPlaybackConfirmation
 import com.bilibili.pure.ui.common.LocalSettings
 import com.bilibili.pure.ui.common.LocalViewModels
 import com.bilibili.pure.ui.common.LocalWifi
 import com.bilibili.pure.domain.model.DanmakuItem
 import com.bilibili.pure.domain.model.QualityOption
+import com.bilibili.pure.domain.model.SubtitleTrack
 import com.bilibili.pure.ui.player.danmaku.DanmakuLayout
 import kotlinx.coroutines.delay
 
@@ -71,7 +71,8 @@ fun PlayerScreen(
     mediaClient: okhttp3.Call.Factory,
     vm: PlayerViewModel = viewModel(factory = LocalViewModels.current),
     startCid: Long? = null,
-    source: PlaybackSource = PlaybackSource.ONLINE
+    source: PlaybackSource = PlaybackSource.ONLINE,
+    mobilePlaybackApproved: Boolean = false
 ) {
     val uiState by vm.uiState.collectAsState()
     val danmakuSegments by vm.danmakuSegments.collectAsState()
@@ -79,64 +80,66 @@ fun PlayerScreen(
     var isFullscreen by remember { mutableStateOf(true) }
     val settings = LocalSettings.current
     val wifi = LocalWifi.current
-    var isWifi by remember { mutableStateOf(wifi.isConnected()) }
+    val access = remember(vm, bvid, startCid, source, mobilePlaybackApproved, wifi, settings) {
+        PlaybackAccess(
+            source == PlaybackSource.LOCAL, mobilePlaybackApproved,
+            { settings.wifiOnlyPlayback }, wifi::isConnected
+        )
+    }
+    var started by remember(access) { mutableStateOf(false) }
+    val media = rememberMedia3Playback(vm, mediaClient, uiState, access)
+    val player = media.player
+    val thumbnails = remember(mediaClient) { ThumbnailLoader(ThumbnailSheetSource(mediaClient)) }
 
-    LaunchedEffect(bvid, startCid, source) {
-        if (BuildConfig.DEBUG) Log.d("BiliPure", "PlayerScreen: entering bvid=$bvid cid=$startCid source=$source")
-        if (bvid.isNotBlank()) {
+    LaunchedEffect(access) {
+        access.request {
+            started = true
             vm.load(bvid, startCid, source)
         }
     }
 
-    // 从详情页直接用流量进入时，用户已经确认。之后每次离开 WiFi 都要重新授权。
-    var mobileApproved by remember { mutableStateOf(!isWifi) }
-    var pausedByWifi by remember { mutableStateOf(false) }
-    var confirmMobileResumePlay by remember { mutableStateOf(false) }
-
-    val networkBlocked = needsPlaybackConfirmation(
-        settings.wifiOnlyPlayback, source == PlaybackSource.LOCAL, isWifi, mobileApproved
-    )
-    val media = rememberMedia3Playback(vm, mediaClient, uiState, networkBlocked)
-    val player = media.player
-    val thumbnails = remember(mediaClient) { ThumbnailLoader(ThumbnailSheetSource(mediaClient)) }
+    fun cancelMobilePlayback() {
+        access.cancel()
+        if (!started) onBack()
+    }
 
     fun togglePlayback() {
-        if (player.isPlaying) {
-            player.pause()
-        } else if (needsPlaybackConfirmation(
-                settings.wifiOnlyPlayback, source == PlaybackSource.LOCAL,
-                wifi.isConnected(), mobileApproved
-            )
-        ) {
-            confirmMobileResumePlay = true
-        } else {
+        access.toggle(player.playWhenReady && player.playbackState != Player.STATE_ENDED, player::pause) {
+            if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition()
             player.play()
         }
     }
 
-    LaunchedEffect(wifi, player) {
-        wifi.wifiLost.collect {
-            isWifi = false
-            mobileApproved = false
-            if (settings.wifiOnlyPlayback && source == PlaybackSource.ONLINE && player.playWhenReady) {
-                pausedByWifi = true
-                player.pause()
-                android.widget.Toast.makeText(context, "WiFi已断开，播放已暂停", android.widget.Toast.LENGTH_SHORT).show()
-            }
-        }
+    fun selectSubtitle(track: SubtitleTrack?) {
+        if (track == null) vm.selectSubtitle(null)
+        else access.request { vm.selectSubtitle(track) }
     }
 
-    LaunchedEffect(wifi, player) {
-        wifi.wifiRestored.collect {
-            isWifi = true
-            mobileApproved = false
-            confirmMobileResumePlay = false
-            if (pausedByWifi) {
-                pausedByWifi = false
+    fun retry() {
+        access.request { vm.load(bvid, uiState.currentPage?.cid ?: startCid, source) }
+    }
+
+    fun networkChanged(wifiRestored: Boolean) {
+        access.networkChanged(
+            player.playWhenReady,
+            wifiRestored = wifiRestored,
+            pause = {
+                player.pause()
+                android.widget.Toast.makeText(context, "WiFi已断开，播放已暂停", android.widget.Toast.LENGTH_SHORT).show()
+            },
+            play = {
                 player.play()
                 android.widget.Toast.makeText(context, "WiFi已恢复，继续播放", android.widget.Toast.LENGTH_SHORT).show()
             }
-        }
+        )
+    }
+
+    LaunchedEffect(access, player) {
+        wifi.wifiLost.collect { networkChanged(wifiRestored = false) }
+    }
+
+    LaunchedEffect(access, player) {
+        wifi.wifiRestored.collect { networkChanged(wifiRestored = true) }
     }
 
     DisposableEffect(Unit) {
@@ -208,14 +211,15 @@ fun PlayerScreen(
                 speedCtl = media.speed,
                 thumbnails = thumbnails,
                 onFullscreenToggle = { toggleFullscreen() },
-                onQualitySelected = { vm.selectQuality(it) },
-                onSubtitleSelected = { vm.selectSubtitle(it) },
+                onQualitySelected = { quality -> access.request { vm.selectQuality(quality) } },
+                onSubtitleSelected = { selectSubtitle(it) },
                 onSubtitlePositionChanged = { x, y -> vm.updateSubtitlePosition(x, y) },
                 isFullscreen = true,
                 onBack = onBack,
                 onTogglePlayback = { togglePlayback() },
-                onRetry = { vm.load(bvid, uiState.currentPage?.cid ?: startCid, source) },
-                isWifi = isWifi,
+                onRetry = { retry() },
+                isWifi = access.isWifi,
+                networkBlocked = access.blocked,
                 keepScreenOn = keepScreenOn,
                 isPlaying = media.playing,
                 hasAudioTracks = media.hasAudioTracks,
@@ -264,14 +268,15 @@ fun PlayerScreen(
                         speedCtl = media.speed,
                         thumbnails = thumbnails,
                         onFullscreenToggle = { toggleFullscreen() },
-                        onQualitySelected = { vm.selectQuality(it) },
-                        onSubtitleSelected = { vm.selectSubtitle(it) },
+                        onQualitySelected = { quality -> access.request { vm.selectQuality(quality) } },
+                        onSubtitleSelected = { selectSubtitle(it) },
                         onSubtitlePositionChanged = { x, y -> vm.updateSubtitlePosition(x, y) },
                         isFullscreen = false,
                         onBack = onBack,
                         onTogglePlayback = { togglePlayback() },
-                        onRetry = { vm.load(bvid, uiState.currentPage?.cid ?: startCid, source) },
-                        isWifi = isWifi,
+                        onRetry = { retry() },
+                        isWifi = access.isWifi,
+                        networkBlocked = access.blocked,
                         keepScreenOn = keepScreenOn,
                         isPlaying = media.playing,
                         hasAudioTracks = media.hasAudioTracks,
@@ -293,7 +298,7 @@ fun PlayerScreen(
                             FilterChip(
                                 selected = selected,
                                 onClick = {
-                                    if (!selected) {
+                                    if (!selected) access.request {
                                         media.reportBoundPosition()
                                         vm.selectPage(page)
                                     }
@@ -312,23 +317,18 @@ fun PlayerScreen(
         }
     }
 
-    if (confirmMobileResumePlay) {
+    if (access.confirmationPending) {
         AlertDialog(
-            onDismissRequest = { confirmMobileResumePlay = false },
+            onDismissRequest = { cancelMobilePlayback() },
             title = { Text("移动网络播放") },
             text = { Text("当前为移动网络，继续播放将消耗流量，是否继续？") },
             confirmButton = {
-                TextButton(onClick = {
-                    confirmMobileResumePlay = false
-                    mobileApproved = true
-                    pausedByWifi = false
-                    player.play()
-                }) {
+                TextButton(onClick = access::confirm) {
                     Text("继续")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmMobileResumePlay = false }) {
+                TextButton(onClick = { cancelMobilePlayback() }) {
                     Text("取消")
                 }
             }
@@ -338,19 +338,20 @@ fun PlayerScreen(
 
 @Composable
 private fun PlayerContent(
-    uiState: com.bilibili.pure.ui.player.PlayerUiState,
+    uiState: PlayerUiState,
     player: Player,
     speedCtl: SpeedController,
     thumbnails: ThumbnailLoader,
     onFullscreenToggle: () -> Unit,
     onQualitySelected: (QualityOption) -> Unit,
-    onSubtitleSelected: (com.bilibili.pure.domain.model.SubtitleTrack?) -> Unit,
+    onSubtitleSelected: (SubtitleTrack?) -> Unit,
     onSubtitlePositionChanged: (Float, Float) -> Unit,
     isFullscreen: Boolean,
     onBack: () -> Unit = {},
     onTogglePlayback: () -> Unit,
     onRetry: () -> Unit,
-    isWifi: Boolean = true,
+    isWifi: Boolean,
+    networkBlocked: Boolean,
     keepScreenOn: Boolean = false,
     isPlaying: Boolean = false,
     hasAudioTracks: Boolean = false,
@@ -467,8 +468,9 @@ private fun PlayerContent(
     }
 
     // 进播放页只预热压缩字节，缩略图块在拖动时按需解码。
-    LaunchedEffect(thumbnails, uiState.videoShot) {
-        uiState.videoShot?.spriteUrls?.firstOrNull()?.let { thumbnails.prefetchSheet(it) }
+    val videoShot = uiState.videoShot.takeUnless { networkBlocked }
+    LaunchedEffect(thumbnails, videoShot) {
+        videoShot?.spriteUrls?.firstOrNull()?.let { thumbnails.prefetchSheet(it) }
     }
 
     Box(
@@ -761,7 +763,7 @@ private fun PlayerContent(
             }
         }
 
-        if (DanmakuLayout.hasPlayableMedia(uiState.videoUrl)) {
+        if (!networkBlocked && DanmakuLayout.hasPlayableMedia(uiState.videoUrl)) {
             val videoAspect = uiState.dashVideo
                 ?.takeIf { it.height > 0 }
                 ?.let { it.width.toFloat() / it.height }
@@ -862,7 +864,7 @@ private fun PlayerContent(
         }
 
         if (seekPreviewVisible) {
-            val shot = uiState.videoShot
+            val shot = videoShot
             val frameSec = (seekPreviewTargetMs / 1000L).toInt()
             val frameIndex = shot?.let { frameIndexFor(it.frameTimesSec, frameSec) } ?: 0
             val sheetUrl = shot?.let { it.spriteUrls.getOrNull(frameIndex / it.perSheet) }
@@ -944,7 +946,7 @@ private fun PlayerContent(
         }
 
         SubtitleOverlay(
-            cues = if (uiState.subtitleEnabled) uiState.subtitleCues else emptyList(),
+            cues = if (uiState.videoUrl != null && uiState.subtitleEnabled) uiState.subtitleCues else emptyList(),
             positionMs = observedPositionMs,
             offsetX = uiState.subtitleOffsetX,
             offsetY = uiState.subtitleOffsetY,

@@ -109,7 +109,7 @@ private fun formatTimestamp(unixSeconds: Long): String {
 fun DetailScreen(
     bvid: String,
     onBack: () -> Unit,
-    onPlay: (bvid: String) -> Unit,
+    onPlay: (bvid: String, mobileApproved: Boolean) -> Unit,
     onUploaderClick: (mid: Long) -> Unit = {},
     onUserClick: (mid: Long) -> Unit = {},
     onCollectionVideoClick: (bvid: String) -> Unit = {},
@@ -196,7 +196,7 @@ fun DetailScreen(
                 if (settings.wifiOnlyPlayback && !wifi.isConnected()) {
                     confirmMobilePlay = true
                 } else {
-                    onPlay(bvid)
+                    onPlay(bvid, false)
                 }
             },
             onUploaderClick = onUploaderClick,
@@ -301,7 +301,7 @@ fun DetailScreen(
             confirmButton = {
                 TextButton(onClick = {
                     confirmMobilePlay = false
-                    onPlay(bvid)
+                    onPlay(bvid, true)
                 }) {
                     Text("继续")
                 }

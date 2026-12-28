@@ -16,8 +16,8 @@ sealed class Screen(
 
 object Routes {
     const val DETAIL = "detail/{bvid}"
-    const val PLAYER = "player/{bvid}"
-    const val PLAYER_CID = "player/{bvid}/{cid}"
+    const val PLAYER = "player/{bvid}?mobileApproved={mobileApproved}"
+    const val PLAYER_CID = "player/{bvid}/{cid}?mobileApproved={mobileApproved}"
     const val DOWNLOAD_PLAY = "download/{bvid}/{cid}"
     const val LOGIN = "login"
     const val HISTORY = "history"
@@ -35,9 +35,10 @@ object Routes {
     fun note(cvid: String): String {
         return "note/$cvid"
     }
-    fun player(bvid: String, cid: Long? = null): String {
+    fun player(bvid: String, cid: Long? = null, mobileApproved: Boolean = false): String {
         if (bvid.isBlank()) throw IllegalArgumentException("BVID cannot be empty")
-        return if (cid != null) "player/$bvid/$cid" else "player/$bvid"
+        val path = if (cid != null) "player/$bvid/$cid" else "player/$bvid"
+        return if (mobileApproved) "$path?mobileApproved=true" else path
     }
     fun downloadPlay(bvid: String, cid: Long): String {
         if (bvid.isBlank()) throw IllegalArgumentException("BVID cannot be empty")

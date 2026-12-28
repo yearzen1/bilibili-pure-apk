@@ -84,6 +84,8 @@ class PlaybackSessionTest {
             dash = DashData(video = listOf(DashStream(id = 64, baseUrl = "url", height = 720)))
         )
         assertEquals(QualityOption(64, "720P"), VideoQualities(info).options.single())
+        val blank = info.copy(accept_quality = listOf(64), accept_description = listOf(" "))
+        assertEquals(QualityOption(64, "720P"), VideoQualities(blank).options.single())
         assertTrue(VideoQualities(info.copy(dash = null)).options.isEmpty())
     }
 
