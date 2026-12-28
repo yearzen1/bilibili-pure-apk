@@ -1,6 +1,18 @@
 package com.bilibili.pure.domain.auth
 
 import com.bilibili.pure.domain.port.SessionPort
+import java.net.URI
+import java.net.URLDecoder
+
+/** 先按原始查询串取值，避免凭证内编码后的 & 和 = 被当作参数分隔符。 */
+fun qrLoginCookies(url: String): Map<String, String?> {
+    val fields = URI(url).rawQuery.orEmpty().split('&')
+    return listOf("SESSDATA", "bili_jct", "DedeUserID").associateWith { name ->
+        fields.firstOrNull { it.startsWith("$name=") }
+            ?.substringAfter('=')
+            ?.let { URLDecoder.decode(it, "UTF-8") }
+    }
+}
 
 /** 单次登录页面内串行调用。切换方式和返回都使旧请求失效。 */
 class LoginAttempts(private val sessions: SessionPort) {

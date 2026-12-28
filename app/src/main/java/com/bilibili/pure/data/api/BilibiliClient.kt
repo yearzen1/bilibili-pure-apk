@@ -61,7 +61,7 @@ class BilibiliClient(
                 val response = api.activateBuvid(payload.toString())
                 if (BuildConfig.DEBUG) Log.d(BilibiliApp.TAG, "buvid activated: code=${response.code}")
             } catch (e: Exception) {
-                if (BuildConfig.DEBUG) Log.w(BilibiliApp.TAG, "buvid activation failed", e)
+                if (BuildConfig.DEBUG) Log.w(BilibiliApp.TAG, "buvid activation failed")
             }
         }
     }
@@ -108,7 +108,7 @@ class BilibiliClient(
                 null
             }
         } catch (e: Exception) {
-            if (BuildConfig.DEBUG) Log.e(BilibiliApp.TAG, "fetchWbiKeys failed", e)
+            if (BuildConfig.DEBUG) Log.e(BilibiliApp.TAG, "fetchWbiKeys failed")
             null
         }
     }
@@ -121,7 +121,7 @@ class BilibiliClient(
                 wbiImgKey = keys.first
                 wbiSubKey = keys.second
                 wbiFetchedAt.set(now)
-                if (BuildConfig.DEBUG) Log.d(BilibiliApp.TAG, "WBI keys refreshed: img=$wbiImgKey sub=$wbiSubKey")
+                if (BuildConfig.DEBUG) Log.d(BilibiliApp.TAG, "WBI keys refreshed")
             }
         }
         return if (wbiImgKey != null && wbiSubKey != null) {

@@ -14,10 +14,12 @@ internal object RetryPolicy {
         if (header == null) return (1L shl attempt) * if (status == 412) 2000L else 1000L
         val value = header.trim()
         value.toLongOrNull()?.let { return if (it in 0..30) it * 1000 else null }
+        val position = java.text.ParsePosition(0)
         val date = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("GMT")
             isLenient = false
-        }.parse(value, java.text.ParsePosition(0)) ?: return null
+        }.parse(value, position) ?: return null
+        if (position.index != value.length) return null
         return (date.time - now).coerceAtLeast(0).takeIf { it <= 30_000 }
     }
 }

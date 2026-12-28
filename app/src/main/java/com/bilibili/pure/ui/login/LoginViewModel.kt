@@ -1,10 +1,10 @@
 package com.bilibili.pure.ui.login
 
-import android.net.Uri
 import android.util.Base64
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bilibili.pure.domain.auth.LoginAttempts
+import com.bilibili.pure.domain.auth.qrLoginCookies
 import com.bilibili.pure.domain.port.AuthPort
 import com.bilibili.pure.domain.port.SessionPort
 import com.bilibili.pure.domain.requestResult
@@ -46,6 +46,7 @@ class LoginViewModel(
     private val _method = MutableStateFlow(LoginMethod.QR)
     val method = _method.asStateFlow()
     private var qrJob: Job? = null
+    private var successHandled = false
 
     init {
         retry()
@@ -54,6 +55,13 @@ class LoginViewModel(
     fun cancelAttempt() {
         attempts.invalidate()
         qrJob?.cancel()
+    }
+
+    // 屏幕重建会再次收集到 Success，但同一次登录只应跳转一次。
+    internal fun consumeSuccess(): Boolean {
+        if (_state.value != LoginUiState.Success || successHandled) return false
+        successHandled = true
+        return true
     }
 
     fun selectMethod(method: LoginMethod) {
@@ -85,12 +93,7 @@ class LoginViewModel(
                 when (code) {
                     0 -> {
                         requestResult {
-                            val uri = Uri.parse(requireNotNull(pollData?.url))
-                            commit(attempt, mapOf(
-                                "SESSDATA" to uri.getQueryParameter("SESSDATA"),
-                                "bili_jct" to uri.getQueryParameter("bili_jct"),
-                                "DedeUserID" to uri.getQueryParameter("DedeUserID")
-                            ))
+                            commit(attempt, qrLoginCookies(requireNotNull(pollData?.url)))
                         }.onFailure { _state.value = LoginUiState.Error("登录成功但无法获取凭证") }
                         return@launch
                     }

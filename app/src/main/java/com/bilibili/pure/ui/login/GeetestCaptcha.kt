@@ -1,7 +1,6 @@
 package com.bilibili.pure.ui.login
 
 import android.annotation.SuppressLint
-import android.util.Log
 import android.webkit.JsPromptResult
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -27,8 +26,6 @@ data class GeetestResult(
     val seccode: String
 )
 
-private const val TAG = "BiliPure"
-
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun GeetestCaptcha(
@@ -38,6 +35,7 @@ fun GeetestCaptcha(
     onDismiss: () -> Unit
 ) {
     var resultHandled by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -64,6 +62,9 @@ fun GeetestCaptcha(
                 }
             }
             Spacer(modifier = Modifier.height(4.dp))
+            if (failed) {
+                Text("验证失败，请关闭后重试", color = MaterialTheme.colorScheme.error)
+            }
 
             Box(
                 modifier = Modifier
@@ -107,15 +108,13 @@ fun GeetestCaptcha(
                                                             resultHandled = true
                                                             onResult(GeetestResult(gChallenge, validate, seccode))
                                                         } else {
-                                                            Log.e(TAG, "Geetest: missing fields")
+                                                            failed = true
                                                         }
-                                                    } catch (e: Exception) {
-                                                        Log.e(TAG, "Geetest parse error")
+                                                    } catch (_: org.json.JSONException) {
+                                                        failed = true
                                                     }
                                                 }
-                                                "error" -> {
-                                                    Log.e(TAG, "Geetest error")
-                                                }
+                                                "error" -> failed = true
                                             }
                                         }
                                     }
@@ -126,8 +125,7 @@ fun GeetestCaptcha(
 
                             webViewClient = object : WebViewClient() {
                                 override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
-                                    val code = error?.errorCode ?: 0
-                                    Log.e(TAG, "Geetest WebView error: code=$code")
+                                    if (request?.isForMainFrame == true) failed = true
                                 }
                             }
 
@@ -150,11 +148,10 @@ fun GeetestCaptcha(
                                         try {
                                             prompt(type + ':' + JSON.stringify(data));
                                         } catch(e) {
-                                            console.log('R error: ' + e.message);
+                                            document.getElementById('captcha-box').textContent = '验证失败，请关闭后重试';
                                         }
                                     }
                                     try {
-                                        console.log('Geetest: init, gt=$gt challenge=${challenge.take(20)}');
                                         initGeetest({
                                             gt: "$gt",
                                             challenge: "$challenge",
@@ -163,31 +160,24 @@ fun GeetestCaptcha(
                                             product: "float",
                                             offline: false
                                         }, function(captchaObj) {
-                                            console.log('Geetest: captchaObj created');
                                             captchaObj.appendTo("#captcha-box");
                                             captchaObj.onSuccess(function() {
-                                                console.log('Geetest: onSuccess');
                                                 try {
                                                     var r = captchaObj.getValidate();
-                                                    console.log('Geetest: validate=' + JSON.stringify(r));
                                                     R("success", r);
                                                 } catch(e) {
-                                                    console.log('Geetest: getValidate error: ' + e.message);
-                                                    R("error", {"msg": e.message});
+                                                    R("error", {});
                                                 }
                                             });
-                                            captchaObj.onError(function(e) {
-                                                console.log('Geetest: onError: ' + JSON.stringify(e));
-                                                R("error", e);
+                                            captchaObj.onError(function() {
+                                                R("error", {});
                                             });
                                             captchaObj.onClose(function() {
-                                                console.log('Geetest: onClose');
                                                 R("close", {});
                                             });
                                         });
                                     } catch(e) {
-                                        console.log('Geetest init error: ' + e.message);
-                                        R("error", {"msg": e.message});
+                                        R("error", {});
                                     }
                                 </script>
                                 </body>

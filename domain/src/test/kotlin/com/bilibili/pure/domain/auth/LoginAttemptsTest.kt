@@ -5,6 +5,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LoginAttemptsTest {
+    @Test fun qrCallbackOnlyDecodesSelectedCookieValuesOnce() {
+        val cookies = qrLoginCookies(
+            "?SESSDATA=a%26b%3Dc%252B&bili_jct=fake&ignored=1&bili_jct=other#DedeUserID=42"
+        )
+        assertEquals(setOf("SESSDATA", "bili_jct", "DedeUserID"), cookies.keys)
+        assertEquals("a&b=c%2B", cookies["SESSDATA"])
+        assertEquals("fake", cookies["bili_jct"])
+        assertNull(cookies["DedeUserID"])
+    }
+
     private val sessions = object : SessionPort {
         override var uid: String? = null
         override fun logout() { uid = null }

@@ -32,4 +32,13 @@ class ArchitectureTest {
     @Test fun adaptersDoNotDependOnPresentation() {
         app.resolve("data").checkDependencies("com.bilibili.pure.ui.", "BilibiliApp.instance")
     }
+
+    @Test fun loginTransportDoesNotLogSecretsOrRawExceptions() {
+        app.resolve("data/api").checkDependencies("HttpLoggingInterceptor", "printStackTrace(", "println(",
+            "img=\$wbiImgKey", "sub=\$wbiSubKey", "failed\", e)")
+    }
+
+    @Test fun smsCodeIsNeverDeclaredAsANumber() {
+        app.resolve("data/api").checkDependencies("@Field(\"code\") code: Int")
+    }
 }

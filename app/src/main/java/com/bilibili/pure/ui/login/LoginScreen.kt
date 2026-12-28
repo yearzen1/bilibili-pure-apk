@@ -33,7 +33,7 @@ fun LoginScreen(
     }
     BackHandler(onBack = close)
     LaunchedEffect(state) {
-        if (state == LoginUiState.Success) onLoginSuccess()
+        if (state == LoginUiState.Success && viewModel.consumeSuccess()) onLoginSuccess()
     }
 
     Scaffold(
