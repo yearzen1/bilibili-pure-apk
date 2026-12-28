@@ -397,7 +397,7 @@ private fun DownloadItem(
     }
 }
 
-private fun formatFileSize(bytes: Long): String {
+internal fun formatFileSize(bytes: Long, separator: String = ""): String {
     if (bytes < 0) return "未知大小"
     return when {
         bytes < 1024 -> "${bytes}B"
