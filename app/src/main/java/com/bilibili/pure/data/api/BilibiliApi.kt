@@ -13,7 +13,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.TlsVersion
-import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.Field
@@ -451,8 +450,7 @@ interface BilibiliApi {
         private class RateLimitInterceptor : Interceptor {
             @Volatile private var lastRequestAt = 0L
             override fun intercept(chain: Interceptor.Chain): Response {
-                val url = chain.request().url.toString()
-                val isApi = url.contains("api.bilibili.com") || url.contains("passport.bilibili.com")
+                val isApi = chain.request().url.host in setOf("api.bilibili.com", "passport.bilibili.com")
                 if (isApi) {
                     val elapsed = System.currentTimeMillis() - lastRequestAt
                     val wait = MIN_API_INTERVAL_MS - elapsed
@@ -469,32 +467,7 @@ interface BilibiliApi {
             }
         }
 
-        private class RetryInterceptor : Interceptor {
-            override fun intercept(chain: Interceptor.Chain): Response {
-                var response = chain.proceed(chain.request())
-                var retryCount = 0
-                while (retryCount < MAX_RETRIES && (response.code == 429 || response.code == 412)) {
-                    response.close()
-                    val retryAfter = response.header("Retry-After")?.toLongOrNull()
-                    val backoff = retryAfter ?: ((1L shl retryCount) * if (response.code == 412) 2000L else 1000L)
-                    if (BuildConfig.DEBUG) Log.w(BilibiliApp.TAG, "HTTP ${response.code} retry ${retryCount + 1}/$MAX_RETRIES, wait ${backoff}ms")
-                    try { Thread.sleep(backoff) } catch (_: InterruptedException) {}
-                    response = chain.proceed(chain.request())
-                    retryCount++
-                }
-                return response
-            }
-            companion object {
-                private const val MAX_RETRIES = 3
-            }
-        }
-
         val httpClient: OkHttpClient by lazy {
-            val logging = HttpLoggingInterceptor().apply {
-                level = if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.HEADERS
-                        else HttpLoggingInterceptor.Level.NONE
-            }
-
             OkHttpClient.Builder()
                 .protocols(listOf(Protocol.HTTP_1_1))
                 .connectionSpecs(listOf(
@@ -508,7 +481,7 @@ interface BilibiliApi {
                 .addInterceptor { chain ->
                     val orig = chain.request()
                     val url = orig.url.toString()
-                    val isCdn = !url.contains("api.bilibili.com") && !url.contains("passport.bilibili.com")
+                    val isCdn = orig.url.host !in setOf("api.bilibili.com", "passport.bilibili.com")
                     val isSpaceApi = !isCdn && ((url.contains("/x/space/") && !url.contains("acc/info")) || url.contains("/web-space/"))
                     val spaceOrigin = "https://space.bilibili.com"
                     val apiOrigin = "https://www.bilibili.com"
@@ -566,7 +539,6 @@ interface BilibiliApi {
                 }
                 .addInterceptor(RateLimitInterceptor())
                 .addInterceptor(RetryInterceptor())
-                .addInterceptor(logging)
                 .build()
         }
 
