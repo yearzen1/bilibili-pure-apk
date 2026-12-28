@@ -7,6 +7,7 @@ import com.bilibili.pure.BilibiliApp
 import com.bilibili.pure.data.api.BilibiliApi
 import com.bilibili.pure.data.model.FollowingItem
 import com.bilibili.pure.data.repository.BilibiliRepository
+import com.bilibili.pure.ui.common.QueryRunner
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,6 +20,7 @@ data class FollowingUiState(
     val currentPage: Int = 1,
     val total: Int = 0,
     val loadingMore: Boolean = false,
+    val pageFailed: Boolean = false,
     val searchQuery: String? = null
 )
 
@@ -29,108 +31,53 @@ class FollowingListViewModel(
     private val _uiState = MutableStateFlow(FollowingUiState())
     val uiState: StateFlow<FollowingUiState> = _uiState.asStateFlow()
 
-    private var loggedInUid: Long? = null
+    private val pages = QueryRunner(viewModelScope)
 
     fun load() {
-        if (_uiState.value.items.isNotEmpty()) return
-        val uid = getLoggedInUid() ?: run {
-            _uiState.value = FollowingUiState(error = "未登录")
-            return
-        }
-        loggedInUid = uid
-        viewModelScope.launch {
-            _uiState.value = FollowingUiState(isLoading = true)
-            repository.getFollowings(uid)
-                .onSuccess { (items, total) ->
-                    _uiState.value = FollowingUiState(
-                        items = items,
-                        currentPage = 1,
-                        total = total
-                    )
-                }
-                .onFailure { e ->
-                    Log.e(BilibiliApp.TAG, "load followings failed", e)
-                    _uiState.value = FollowingUiState(error = e.message ?: "加载失败")
-                }
-        }
+        if (_uiState.value.items.isNotEmpty() || _uiState.value.isLoading) return
+        requestPage(1, _uiState.value.searchQuery)
     }
+
+    fun search(name: String) = requestPage(1, name.trim().ifEmpty { null })
+
+    fun clearSearch() = requestPage(1, null)
 
     fun loadMore() {
         val state = _uiState.value
-        val uid = loggedInUid ?: return
-        if (state.loadingMore || state.items.size >= state.total) return
-        val nextPage = state.currentPage + 1
-        val keyword = state.searchQuery
-        viewModelScope.launch {
-            _uiState.value = state.copy(loadingMore = true)
-            val result = if (keyword != null) {
-                repository.searchFollowings(uid, keyword, page = nextPage)
-            } else {
-                repository.getFollowings(uid, page = nextPage)
-            }
-            result
-                .onSuccess { (items, _) ->
-                    _uiState.value = _uiState.value.copy(
-                        items = _uiState.value.items + items,
-                        currentPage = nextPage,
-                        loadingMore = false
-                    )
-                }
-                .onFailure {
-                    _uiState.value = _uiState.value.copy(loadingMore = false)
-                }
-        }
+        if (state.isLoading || state.loadingMore || state.items.size >= state.total) return
+        requestPage(state.currentPage + 1, state.searchQuery)
     }
 
-    fun search(name: String) {
-        val uid = getLoggedInUid() ?: run {
+    private fun requestPage(page: Int, keyword: String?) {
+        val uid = BilibiliApi.parseSelfMid() ?: run {
+            pages.cancel()
             _uiState.value = FollowingUiState(error = "未登录")
             return
         }
-        loggedInUid = uid
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(
-                isLoading = true,
-                error = null,
-                searchQuery = name,
-                loadingMore = false
-            )
-            repository.searchFollowings(uid, name)
-                .onSuccess { (items, total) ->
-                    _uiState.value = FollowingUiState(
-                        items = items,
-                        currentPage = 1,
-                        total = total,
-                        searchQuery = name
-                    )
-                }
-                .onFailure { e ->
-                    Log.e(BilibiliApp.TAG, "search followings failed", e)
-                    _uiState.value = FollowingUiState(
-                        error = e.message ?: "搜索失败",
-                        searchQuery = name
-                    )
-                }
+        _uiState.value = if (page == 1) {
+            FollowingUiState(isLoading = true, searchQuery = keyword)
+        } else {
+            _uiState.value.copy(loadingMore = true, pageFailed = false)
         }
-    }
-
-    fun clearSearch() {
-        val uid = loggedInUid ?: getLoggedInUid() ?: return
-        loggedInUid = uid
-        viewModelScope.launch {
-            _uiState.value = FollowingUiState(isLoading = true)
-            repository.getFollowings(uid)
-                .onSuccess { (items, total) ->
-                    _uiState.value = FollowingUiState(
-                        items = items,
-                        currentPage = 1,
-                        total = total
+        pages.submit(fetch = {
+            if (keyword == null) repository.getFollowings(uid, page)
+            else repository.searchFollowings(uid, keyword, page)
+        }) { response ->
+            val state = _uiState.value.copy(isLoading = false, loadingMore = false)
+            _uiState.value = response.fold(
+                onSuccess = { (items, total) ->
+                    val merged = (state.items + items).distinctBy { it.mid }
+                    state.copy(
+                        items = merged,
+                        currentPage = page,
+                        total = if (merged.size == state.items.size) merged.size else total
                     )
+                },
+                onFailure = { e ->
+                    if (page == 1) state.copy(error = e.message ?: "加载失败")
+                    else state.copy(pageFailed = true)
                 }
-                .onFailure { e ->
-                    Log.e(BilibiliApp.TAG, "clear search reload failed", e)
-                    _uiState.value = FollowingUiState(error = e.message ?: "加载失败")
-                }
+            )
         }
     }
 
@@ -138,6 +85,7 @@ class FollowingListViewModel(
         viewModelScope.launch {
             repository.modifyRelation(fid = mid, act = 2)
                 .onSuccess {
+                    if (_uiState.value.items.none { it.mid == mid }) return@onSuccess
                     _uiState.value = _uiState.value.copy(
                         items = _uiState.value.items.filter { it.mid != mid },
                         total = maxOf(0, _uiState.value.total - 1)
@@ -147,15 +95,5 @@ class FollowingListViewModel(
                     Log.e(BilibiliApp.TAG, "unfollow failed", e)
                 }
         }
-    }
-
-    private fun getLoggedInUid(): Long? {
-        val cookies = BilibiliApi.loginCookies
-        if (cookies.isEmpty()) return null
-        return cookies.split(";")
-            .firstOrNull { it.trim().startsWith("DedeUserID=") }
-            ?.substringAfter("DedeUserID=")
-            ?.trim()
-            ?.toLongOrNull()
     }
 }

@@ -363,8 +363,8 @@ private fun ResourceListView(
         }
     }
 
-    LaunchedEffect(nearBottom, hasMore, isLoadingMore) {
-        if (nearBottom && hasMore && !isLoadingMore) {
+    LaunchedEffect(nearBottom, hasMore, isLoadingMore, error) {
+        if (nearBottom && hasMore && !isLoadingMore && error == null) {
             onLoadMore()
         }
     }
@@ -404,7 +404,9 @@ private fun ResourceListView(
                             if (item.bvid.isNotEmpty()) onVideoClick(item.bvid)
                         })
                     }
-                    if (isLoadingMore) {
+                    if (error != null && hasMore) {
+                        item { TextButton(onClick = onLoadMore) { Text("加载失败，点击重试") } }
+                    } else if (isLoadingMore) {
                         item {
                             Box(
                                 modifier = Modifier.fillMaxWidth().padding(16.dp),

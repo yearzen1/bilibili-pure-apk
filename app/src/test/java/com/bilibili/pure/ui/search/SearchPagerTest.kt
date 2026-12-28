@@ -1,0 +1,87 @@
+package com.bilibili.pure.ui.search
+
+import com.bilibili.pure.data.model.SearchVideoItem
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class SearchPagerTest {
+    private fun video(id: String) = SearchVideoItem(
+        id, 1L, "<em>$id</em>", "", "up", 0L, 0L, 0L, "01:02", ""
+    )
+
+    @Test
+    fun latePageCannotAppendToAnotherSearch() = runBlocking {
+        val state = MutableStateFlow(SearchUiState(query = "a"))
+        val release = CompletableDeferred<Unit>()
+        var started = false
+        val source = VideoSearch { keyword, page, _ ->
+            if (page == 2) {
+                started = true
+                withContext(NonCancellable) { release.await() }
+            }
+            Result.success(listOf(video("$keyword$page")) to 2)
+        }
+        val pager = SearchPager(this, source, state, { listOf(it) }, 0)
+        pager.search()
+        yield()
+        pager.loadMore()
+        yield()
+        state.value = state.value.copy(query = "b")
+        pager.search()
+        yield()
+        release.complete(Unit)
+        yield()
+        assertEquals(true, started)
+        assertEquals(listOf("b1"), state.value.results.map { it.bvid })
+        assertEquals(1, state.value.currentPage)
+        assertFalse(state.value.isLoadingMore)
+    }
+
+    @Test
+    fun clearSuppressesEvenAFailureReturnedAfterCancellation() = runBlocking {
+        val state = MutableStateFlow(SearchUiState(query = "a"))
+        val release = CompletableDeferred<Unit>()
+        val source = VideoSearch { _, _, _ ->
+            withContext(NonCancellable) { release.await() }
+            Result.failure(IllegalStateException("late error"))
+        }
+        val pager = SearchPager(this, source, state, { listOf(it) }, 0)
+        pager.search()
+        yield()
+        pager.clear()
+        release.complete(Unit)
+        yield()
+        assertEquals("", state.value.query)
+        assertFalse(state.value.isLoading)
+        assertNull(state.value.error)
+    }
+
+    @Test
+    fun pagesUseSubmittedKeywordAndIgnoreRepeatedTriggersAndDuplicateIds() = runBlocking {
+        val state = MutableStateFlow(SearchUiState(query = " a "))
+        val requests = mutableListOf<Pair<String, Int>>()
+        val source = VideoSearch { keyword, page, _ ->
+            requests.add(keyword to page)
+            Result.success(listOf(video("1"), video(""), video("$page"), video("$page")) to 2)
+        }
+        val pager = SearchPager(this, source, state, { listOf(it) }, 0)
+        pager.search()
+        yield()
+        state.value = state.value.copy(query = "b")
+        pager.loadMore()
+        pager.loadMore()
+        yield()
+        assertEquals(listOf("a" to 1, "a" to 2), requests)
+        assertEquals(listOf("1", "2"), state.value.results.map { it.title })
+        assertEquals("b", state.value.query)
+        assertFalse(state.value.hasMore)
+    }
+}
