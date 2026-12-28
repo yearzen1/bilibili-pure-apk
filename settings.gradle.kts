@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "bilibili-pure"
 include(":app")
+include(":domain")
