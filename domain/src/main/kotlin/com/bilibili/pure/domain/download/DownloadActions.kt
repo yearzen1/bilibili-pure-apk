@@ -36,9 +36,15 @@ class DownloadActions(
         val pages = selected?.map { BatchPageInfo(it.cid, it.page, it.part, video.aid, it.duration) }
             ?: listOf(BatchPageInfo(video.cid, 1, "", video.aid,
                 video.pages?.find { it.cid == video.cid }?.duration ?: 0L))
-        val queued = queue.startBatchDownload(video.bvid, video.title, video.pic, pages, quality.quality, quality.description)
+        val result = queue.startBatchDownload(
+            video.bvid, video.title, video.pic, pages, quality.quality, quality.description
+        )
+        val queued = when (result) {
+            DownloadStart.ServiceUnavailable -> return DownloadStart.ServiceUnavailable.message
+            DownloadStart.Skipped -> return "未加入下载队列，请查看“我的下载”"
+            is DownloadStart.Queued -> result.count
+        }
         return when {
-            queued == 0 -> "未加入下载队列，请查看“我的下载”"
             selected == null -> "已加入下载队列: " + video.title
             queued == pages.size -> "已加入下载队列: $queued 个分P"
             else -> "已加入 $queued 个分P，跳过 " + (pages.size - queued) + " 个"

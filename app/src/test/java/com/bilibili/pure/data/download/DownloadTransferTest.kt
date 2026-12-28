@@ -155,4 +155,21 @@ class DownloadTransferTest {
         assertEquals("existing.mp4", queued.filePath)
         assertEquals(DownloadInfo.STATUS_PENDING, queued.status)
     }
+
+    @Test
+    fun repeatedProgressUsesOneSnapshotAndPersistsBeforePublishing() {
+        var reads = 0
+        var writes = 0
+        var stored = listOf(task("A", "old.mp4", DownloadInfo.STATUS_DOWNLOADING))
+        val store = DownloadListStore({ reads++; stored }, { writes++; stored = it })
+        val initial = store.all()
+        repeat(30) { index ->
+            store.update("A") { it.copy(fileSize = index.toLong()) }
+            assertEquals(stored, store.all())
+        }
+        assertEquals(1, reads)
+        assertEquals(30, writes)
+        assertNotEquals(initial, store.all())
+        assertEquals(stored, DownloadListStore({ stored }, {}).all())
+    }
 }

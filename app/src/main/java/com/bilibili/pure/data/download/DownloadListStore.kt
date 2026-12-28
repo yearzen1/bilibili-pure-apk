@@ -46,24 +46,32 @@ internal fun downloadListStore(context: Context): DownloadListStore {
 }
 
 internal class DownloadListStore(
-    private val readAll: () -> List<DownloadInfo>,
+    readAll: () -> List<DownloadInfo>,
     private val writeAll: (List<DownloadInfo>) -> Unit
 ) {
     private val lock = Any()
+    // 每个应用进程只由一个下载管理器持有。进度回调和观察者共享只读快照。
+    private var snapshot: List<DownloadInfo> = readAll().toList()
 
-    fun all(): List<DownloadInfo> = synchronized(lock) { readAll() }
+    private fun persist(items: List<DownloadInfo>) {
+        val next = items.toList()
+        writeAll(next)
+        snapshot = next
+    }
+
+    fun all(): List<DownloadInfo> = synchronized(lock) { snapshot }
 
     fun recover(directory: File) = synchronized(lock) {
-        val records = readAll()
+        val records = snapshot
         val restored = recoverDownloads(records, directory)
-        if (restored != records) writeAll(restored)
+        if (restored != records) persist(restored)
     }
 
     fun enqueuePending(requests: List<DownloadInfo>): List<DownloadInfo> = synchronized(lock) {
         if (requests.isEmpty()) {
             return@synchronized emptyList()
         }
-        val current = readAll().associateBy { it.id }.toMutableMap()
+        val current = snapshot.associateBy { it.id }.toMutableMap()
         val queued = mutableListOf<DownloadInfo>()
         for (request in requests) {
             val existing = current[request.id]
@@ -72,37 +80,37 @@ internal class DownloadListStore(
             queued.add(pending)
         }
         if (queued.isNotEmpty()) {
-            writeAll(current.values.toList())
+            persist(current.values.toList())
         }
         queued
     }
 
     fun update(id: String, transform: (DownloadInfo) -> DownloadInfo): DownloadInfo? =
         synchronized(lock) {
-            val downloads = readAll().toMutableList()
+            val downloads = snapshot.toMutableList()
             val index = downloads.indexOfFirst { it.id == id }
             if (index < 0) {
                 return@synchronized null
             }
             val updated = transform(downloads[index])
             downloads[index] = updated
-            writeAll(downloads)
+            persist(downloads)
             updated
         }
 
     fun remove(id: String): DownloadInfo? = synchronized(lock) {
-        val downloads = readAll().toMutableList()
+        val downloads = snapshot.toMutableList()
         val removed = downloads.firstOrNull { it.id == id } ?: return@synchronized null
         downloads.removeAll { it.id == id }
-        writeAll(downloads)
+        persist(downloads)
         removed
     }
 
     fun removeCompleted(): List<DownloadInfo> = synchronized(lock) {
-        val downloads = readAll()
+        val downloads = snapshot
         val completed = downloads.filter { it.status == DownloadInfo.STATUS_COMPLETED }
         if (completed.isNotEmpty()) {
-            writeAll(downloads.filter { it.status != DownloadInfo.STATUS_COMPLETED })
+            persist(downloads.filter { it.status != DownloadInfo.STATUS_COMPLETED })
         }
         completed
     }

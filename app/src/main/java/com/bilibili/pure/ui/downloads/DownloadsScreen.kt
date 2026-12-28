@@ -1,5 +1,6 @@
 package com.bilibili.pure.ui.downloads
 
+import android.widget.Toast
 import com.bilibili.pure.ui.common.LocalViewModels
 
 import androidx.activity.compose.BackHandler
@@ -65,11 +66,15 @@ fun DownloadsScreen(
         searchState.exit()
     }
 
+    fun resume(download: DownloadInfo) {
+        viewModel.resumeDownload(download)?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+    }
+
     fun requestResume(download: DownloadInfo) {
         if (settings.wifiOnlyDownload && !wifi.isConnected()) {
             confirmResume = download
         } else {
-            viewModel.resumeDownload(download)
+            resume(download)
         }
     }
 
@@ -214,7 +219,7 @@ fun DownloadsScreen(
             confirmButton = {
                 TextButton(onClick = {
                     confirmResume = null
-                    viewModel.resumeDownload(dl)
+                    resume(dl)
                 }) {
                     Text("继续")
                 }

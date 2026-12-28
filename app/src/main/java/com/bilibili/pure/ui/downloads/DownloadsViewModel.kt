@@ -2,6 +2,7 @@ package com.bilibili.pure.ui.downloads
 
 import androidx.lifecycle.ViewModel
 import com.bilibili.pure.domain.download.DownloadPort
+import com.bilibili.pure.domain.download.DownloadStart
 import com.bilibili.pure.domain.model.DownloadInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -83,9 +84,11 @@ class DownloadsViewModel(private val downloads: DownloadPort) : ViewModel() {
         downloads.pauseDownload(download.id)
     }
 
-    fun resumeDownload(download: DownloadInfo) {
-        downloads.resumeDownload(download.id)
-    }
+    fun resumeDownload(download: DownloadInfo): String? =
+        when (downloads.resumeDownload(download.id)) {
+            DownloadStart.ServiceUnavailable -> DownloadStart.ServiceUnavailable.message
+            DownloadStart.Skipped, is DownloadStart.Queued -> null
+        }
 
     fun clearCompleted() {
         downloads.clearCompleted()

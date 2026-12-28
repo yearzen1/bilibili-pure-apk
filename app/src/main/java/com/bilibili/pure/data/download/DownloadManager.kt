@@ -12,33 +12,58 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-class DownloadManager(
-    private val context: Context,
-    private val repository: PlaybackPort,
+class DownloadManager internal constructor(
+    private val store: DownloadListStore,
+    private val directory: File,
+    private val serviceLauncher: ForegroundServiceLauncher,
+    private val scope: CoroutineScope,
     private val client: okhttp3.Call.Factory,
-    private val shouldPauseForWifi: () -> Boolean
+    private val shouldPauseForWifi: () -> Boolean,
+    resolveUrl: suspend (DownloadInfo) -> String?,
+    private val onVideoReady: suspend (DownloadInfo, File) -> Unit,
+    private val deleteSidecars: (String) -> Unit
 ) : DownloadPort {
+    constructor(
+        context: Context,
+        repository: PlaybackPort,
+        client: okhttp3.Call.Factory,
+        shouldPauseForWifi: () -> Boolean
+    ) : this(
+        store = downloadListStore(context),
+        directory = File(context.getExternalFilesDir(null), "downloads"),
+        serviceLauncher = downloadServiceLauncher(context),
+        scope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
+        client = client,
+        shouldPauseForWifi = shouldPauseForWifi,
+        resolveUrl = { repository.getPlayUrl(it.bvid, it.cid, it.quality).getOrNull() },
+        onVideoReady = { info, file ->
+            try {
+                DownloadNotificationHelper.showCompleted(context, info.title)
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Download notification unavailable", e)
+            }
+            currentCoroutineContext().ensureActive()
+            DownloadSidecars(repository).download(info, file)
+        },
+        deleteSidecars = DownloadSidecars(repository)::delete
+    )
+
     private companion object {
         const val TAG = BilibiliApp.TAG
         const val MAX_CONCURRENT_DOWNLOADS = 3
     }
 
-    private val store = downloadListStore(context)
-    private val sidecars = DownloadSidecars(repository)
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val activeJobs = mutableMapOf<String, Job>()
     private val resolving = mutableMapOf<String, DownloadInfo>()
     // 取消 Job 后阻塞中的 IO 仍可能未返回。新任务必须等旧文件流关闭。
     private val fileLocks = Array(64) { Mutex() }
     private fun fileLock(id: String) = fileLocks[id.hashCode() and fileLocks.lastIndex]
-    private val directory = File(context.getExternalFilesDir(null), "downloads")
 
     init {
         store.recover(directory)
     }
 
     private val transferGate = DownloadTransferGate(MAX_CONCURRENT_DOWNLOADS)
-    private val serviceLauncher = downloadServiceLauncher(context)
 
     private var onProgressChanged: ((String, Long, Long, Long) -> Unit)? = null
     private var onIdle: (() -> Unit)? = null
@@ -46,8 +71,10 @@ class DownloadManager(
 
     private val queueCoordinator = DownloadQueueCoordinator(
         scope = scope,
-        persistPending = ::enqueuePendingDownloads,
-        resolveUrl = ::resolveDownloadUrl,
+        persistPending = store::enqueuePending,
+        startService = ::startService,
+        claimResolution = ::claimResolution,
+        resolveUrl = resolveUrl,
         startTransfer = ::startResolvedDownload,
         markFailed = ::markResolutionFailed
     )
@@ -90,25 +117,46 @@ class DownloadManager(
 
     @Synchronized
     private fun notifyIfIdle() {
-        if (store.all().any { it.isActiveTask }) return
+        // 视频写完即可播放，但字幕和弹幕仍使用同一任务，必须等它退出才能停服。
+        if (activeJobs.isNotEmpty() || store.all().any { it.isActiveTask }) return
         val stop = onIdle ?: return
         unbindService(stop)
         stop()
     }
 
-    @Synchronized
-    private fun enqueuePendingDownloads(requests: List<DownloadInfo>): List<DownloadInfo> {
-        val queued = store.enqueuePending(requests)
-        if (queued.isEmpty()) return emptyList()
-        if (!serviceLauncher.ensureStarted()) {
-            queued.forEach { info ->
-                updateDownload(info.id) { it.paused(it.fileSize) }
-            }
-            return emptyList()
+    private fun startService(queued: List<DownloadInfo>): Boolean {
+        val started = try {
+            serviceLauncher.ensureStarted()
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Download service permission denied", e)
+            false
+        }
+        if (!started) {
+            queued.forEach { info -> updateDownload(info.id) { it.paused(it.fileSize) } }
+            return false
         }
         queued.forEach { resolving[it.id] = it }
         publishChanges()
-        return queued
+        return true
+    }
+
+    @Synchronized
+    private fun claimResolution(info: DownloadInfo, job: Job): Boolean {
+        if (resolving[info.id] !== info) return false
+        trackJob(info.id, job)
+        return true
+    }
+
+    private fun trackJob(id: String, job: Job) {
+        activeJobs[id] = job
+        job.invokeOnCompletion {
+            synchronized(this) {
+                if (activeJobs[id] === job) {
+                    activeJobs.remove(id)
+                    notifyIfIdle()
+                }
+            }
+        }
     }
 
     private fun buildDownloadInfo(
@@ -152,8 +200,8 @@ class DownloadManager(
         pages: List<BatchPageInfo>,
         quality: Int,
         qualityDesc: String
-    ): Int {
-        if (pages.isEmpty()) return 0
+    ): DownloadStart {
+        if (pages.isEmpty()) return DownloadStart.Skipped
         val requests = pages.map { page ->
             buildDownloadInfo(
                 bvid = bvid,
@@ -168,11 +216,8 @@ class DownloadManager(
                 durationSec = page.durationSec
             )
         }
-        return queueCoordinator.enqueue(requests)
+        return synchronized(this) { queueCoordinator.enqueue(requests) }
     }
-
-    private suspend fun resolveDownloadUrl(download: DownloadInfo): String? =
-        repository.getPlayUrl(download.bvid, download.cid, download.quality).getOrNull()
 
     @Synchronized
     private fun startResolvedDownload(info: DownloadInfo, url: String) {
@@ -184,12 +229,7 @@ class DownloadManager(
                 transferGate.run { downloadFile(info, url) }
             }
         }
-        activeJobs[info.id] = job
-        job.invokeOnCompletion {
-            synchronized(this) {
-                if (activeJobs[info.id] === job) activeJobs.remove(info.id)
-            }
-        }
+        trackJob(info.id, job)
         job.start()
     }
 
@@ -234,12 +274,8 @@ class DownloadManager(
         }
 
         try {
-            DownloadNotificationHelper.showCompleted(context, info.title)
-        } catch (e: SecurityException) {
-            Log.w(TAG, "Download notification unavailable", e)
-        }
-        try {
-            sidecars.download(info, file)
+            task.ensureActive()
+            onVideoReady(info, file)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -257,20 +293,19 @@ class DownloadManager(
         }
     }
 
+    @Synchronized
     fun pauseForWifi() {
-        val active = getDownloads().filter { it.isActiveTask }
-        if (active.isEmpty()) return
-        Log.d(TAG, "Pausing ${active.size} downloads for wifi loss")
-        active.forEach { d ->
-            pauseDownload(d.id)
+        // 只响应 Wi-Fi 丢失事件。已确认的移动网络下载不会因开始下一分 P 而暂停。
+        getDownloads().forEach { record ->
+            if (record.isActiveTask) pauseDownload(record.id)
+            else if (record.status == DownloadInfo.STATUS_COMPLETED) activeJobs[record.id]?.cancel()
         }
     }
 
     @Synchronized
-    override fun resumeDownload(id: String) {
-        val download = getDownload(id) ?: return
-        if (!download.canResume) return
-        queueCoordinator.enqueue(listOf(download))
+    override fun resumeDownload(id: String): DownloadStart {
+        val download = getDownload(id)?.takeIf { it.canResume } ?: return DownloadStart.Skipped
+        return queueCoordinator.enqueue(listOf(download))
     }
 
     @Synchronized
@@ -294,7 +329,7 @@ class DownloadManager(
         scope.launch {
             fileLock(download.id).withLock {
                 File(download.filePath).delete()
-                sidecars.delete(download.filePath)
+                deleteSidecars(download.filePath)
             }
         }
     }

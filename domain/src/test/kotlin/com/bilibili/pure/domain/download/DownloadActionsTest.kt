@@ -8,14 +8,14 @@ import org.junit.Test
 class DownloadActionsTest {
     private class Queue(
         val existing: DownloadInfo? = null,
-        val enqueue: (List<BatchPageInfo>) -> Int = { error("unexpected") }
+        val enqueue: (List<BatchPageInfo>) -> DownloadStart = { error("unexpected") }
     ) : DownloadQueue {
         override fun getDownload(id: String): DownloadInfo? = existing?.takeIf { it.id == id }
 
         override fun startBatchDownload(
             bvid: String, videoTitle: String, cover: String, pages: List<BatchPageInfo>,
             quality: Int, qualityDesc: String
-        ): Int = enqueue(pages)
+        ): DownloadStart = enqueue(pages)
     }
 
     @Test fun alreadyDownloadedVideoSkipsNetworkAndEnqueue() = runBlocking {
@@ -34,10 +34,16 @@ class DownloadActionsTest {
         val actions = DownloadActions(Queue { pages ->
             assertEquals(10L, pages.single().aid)
             assertEquals(20L, pages.single().cid)
-            0
+            DownloadStart.Skipped
         }) { _, _ -> error("unexpected") }
         assertTrue(actions.submit(video, quality, null).startsWith("未加入"))
         assertTrue(actions.submit(video, quality, listOf(VideoPage(20, 1, "", 3))).startsWith("未加入"))
+    }
+
+    @Test fun reportsForegroundServiceRestrictionsForSingleAndBatch() {
+        val actions = DownloadActions(Queue { DownloadStart.ServiceUnavailable }) { _, _ -> error("unexpected") }
+        assertTrue(actions.submit(video, quality, null).contains("下载服务"))
+        assertTrue(actions.submit(video, quality, listOf(VideoPage(20, 1, "", 3))).contains("下载服务"))
     }
 
     @Test fun resolveFirstEpisodeAndDeduplicateOptions() = runBlocking {

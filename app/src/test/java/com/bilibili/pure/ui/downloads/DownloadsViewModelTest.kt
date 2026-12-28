@@ -6,6 +6,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.bilibili.pure.domain.download.BatchPageInfo
 import com.bilibili.pure.domain.download.DownloadPort
+import com.bilibili.pure.domain.download.DownloadStart
 import com.bilibili.pure.domain.model.DownloadInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -22,6 +23,7 @@ class DownloadsViewModelTest {
         val group = (model.items.value.single() as DownloadListItem.Group).group
         assertEquals(listOf(1, 2), group.downloads.map { it.page })
 
+        assertTrue(model.resumeDownload(group.downloads.first()).orEmpty().contains("下载服务"))
         model.deleteGroup(group)
         assertTrue(downloads.pages.isEmpty())
         assertTrue(model.items.value.isEmpty())
@@ -53,10 +55,10 @@ class DownloadsViewModelTest {
         override fun getDownload(id: String) = pages.find { it.id == id }
         override fun clearCompleted() = error("unexpected")
         override fun pauseDownload(id: String) = error("unexpected")
-        override fun resumeDownload(id: String) = error("unexpected")
+        override fun resumeDownload(id: String) = DownloadStart.ServiceUnavailable
         override fun startBatchDownload(
             bvid: String, videoTitle: String, cover: String, pages: List<BatchPageInfo>,
             quality: Int, qualityDesc: String
-        ): Int = error("unexpected")
+        ): DownloadStart = error("unexpected")
     }
 }

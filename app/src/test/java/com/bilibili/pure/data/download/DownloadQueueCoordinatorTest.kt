@@ -5,10 +5,15 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -91,6 +96,32 @@ class DownloadQueueCoordinatorTest {
             callerScope.cancel()
             ownerScope.cancel()
         }
+    }
+
+    @Test
+    fun cancellingOneResolutionDoesNotAbandonTheRestOfTheBatch() = runBlocking {
+        val resolving = CompletableDeferred<Job>()
+        val transfers = mutableListOf<Int>()
+        val failures = mutableListOf<Int>()
+        withTimeout(2_000) {
+            val coordinator = DownloadQueueCoordinator(
+                scope = this,
+                persistPending = { it },
+                resolveUrl = { page ->
+                    if (page.page == 1) {
+                        resolving.complete(currentCoroutineContext().job)
+                        awaitCancellation()
+                    }
+                    url(page)
+                },
+                startTransfer = { info, _ -> transfers.add(info.page) },
+                markFailed = { failures.add(it.page) }
+            )
+            coordinator.enqueue(pages(3))
+            resolving.await().cancelAndJoin()
+        }
+        assertEquals(listOf(2, 3), transfers)
+        assertEquals(emptyList<Int>(), failures)
     }
 
     @Test

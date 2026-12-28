@@ -10,6 +10,14 @@ data class BatchPageInfo(
     val durationSec: Long
 )
 
+sealed interface DownloadStart {
+    data class Queued(val count: Int) : DownloadStart
+    data object Skipped : DownloadStart
+    data object ServiceUnavailable : DownloadStart {
+        const val message = "系统未能启动下载服务，任务已暂停，请在应用前台重试"
+    }
+}
+
 interface DownloadQueue {
     fun getDownload(id: String): DownloadInfo?
     fun startBatchDownload(
@@ -19,14 +27,14 @@ interface DownloadQueue {
         pages: List<BatchPageInfo>,
         quality: Int,
         qualityDesc: String
-    ): Int
+    ): DownloadStart
 }
 
 interface DownloadPort : DownloadQueue {
     fun getDownloads(): List<DownloadInfo>
     fun observeChanges(listener: () -> Unit): () -> Unit
     fun pauseDownload(id: String)
-    fun resumeDownload(id: String)
+    fun resumeDownload(id: String): DownloadStart
     fun deleteDownload(id: String)
     fun clearCompleted()
 }
