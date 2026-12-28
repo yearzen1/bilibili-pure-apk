@@ -128,14 +128,9 @@ internal class DownloadSidecars(private val repository: PlaybackPort) {
             0L
         }
     }
+}
 
-    fun delete(videoFilePath: String) {
-        val file = File(videoFilePath)
-        val dir = file.parentFile ?: return
-        val baseName = file.nameWithoutExtension
-        dir.listFiles()?.filter {
-            it.name.startsWith("${baseName}_") && it.name.endsWith(".json")
-        }?.forEach { it.delete() }
-        DanmakuFileCodec.sidecarFile(file).delete()
-    }
+internal fun deleteSidecars(video: File, remaining: List<DownloadInfo>) {
+    DanmakuFileCodec.subtitleFiles(video, remaining.map { it.filePath }).forEach { it.delete() }
+    DanmakuFileCodec.sidecarFile(video).delete()
 }

@@ -20,8 +20,7 @@ class DownloadManager internal constructor(
     private val client: okhttp3.Call.Factory,
     private val shouldPauseForWifi: () -> Boolean,
     resolveUrl: suspend (DownloadInfo) -> String?,
-    private val onVideoReady: suspend (DownloadInfo, File) -> Unit,
-    private val deleteSidecars: (String) -> Unit
+    private val onVideoReady: suspend (DownloadInfo, File) -> Unit
 ) : DownloadPort {
     constructor(
         context: Context,
@@ -44,8 +43,7 @@ class DownloadManager internal constructor(
             }
             currentCoroutineContext().ensureActive()
             DownloadSidecars(repository).download(info, file)
-        },
-        deleteSidecars = DownloadSidecars(repository)::delete
+        }
     )
 
     private companion object {
@@ -325,11 +323,13 @@ class DownloadManager internal constructor(
     private fun purge(download: DownloadInfo) {
         resolving.remove(download.id)
         activeJobs[download.id]?.cancel()
-        if (store.all().any { it.filePath.equals(download.filePath, ignoreCase = true) }) return
+        val remaining = store.all()
+        if (remaining.any { it.filePath.equals(download.filePath, ignoreCase = true) }) return
         scope.launch {
             fileLock(download.id).withLock {
-                File(download.filePath).delete()
-                deleteSidecars(download.filePath)
+                val video = File(download.filePath)
+                video.delete()
+                deleteSidecars(video, remaining)
             }
         }
     }

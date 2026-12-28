@@ -44,6 +44,9 @@ class DownloadTransferTest {
         assertThrows(IOException::class.java) {
             TransferPlan.fromResponse(0, 200, null, 3, 5)
         }
+        assertThrows(IOException::class.java) {
+            TransferPlan.fromResponse(0, 206, "bytes 0-2/3", 3, 5)
+        }
     }
 
     @Test

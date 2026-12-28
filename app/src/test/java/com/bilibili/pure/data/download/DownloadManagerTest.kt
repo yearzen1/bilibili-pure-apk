@@ -32,7 +32,6 @@ class DownloadManagerTest {
     private fun CoroutineScope.testManager(
         pages: Int = 1,
         initial: List<DownloadInfo>? = null,
-        delete: (String) -> Unit = {},
         mobile: Boolean = false,
         startService: () -> Unit = {},
         resolve: suspend (DownloadInfo) -> String = { mediaUrl },
@@ -53,15 +52,13 @@ class DownloadManagerTest {
             client = client,
             shouldPauseForWifi = { mobile },
             resolveUrl = resolve,
-            onVideoReady = sidecars,
-            deleteSidecars = delete
+            onVideoReady = sidecars
         )
     }
 
     @Test fun sameTitleDoesNotShareFilesAndLegacyReferencesAreCounted() = runBlocking {
         withTimeout(2_000) {
-            val deleted = mutableListOf<String>()
-            val manager = testManager(pages = 0, delete = { deleted.add(it) })
+            val manager = testManager(pages = 0)
             val idle = CompletableDeferred<Unit>()
             for (cid in 1L..2L) {
                 val page = BatchPageInfo(cid, 1, "", 1, 100)
@@ -71,24 +68,26 @@ class DownloadManagerTest {
             idle.await()
             val (first, second) = manager.getDownloads()
             assertNotEquals(first.filePath, second.filePath)
+            fun subtitle(info: DownloadInfo) =
+                folder.newFile(File(info.filePath).nameWithoutExtension + "_zh.json")
+            val firstSub = subtitle(first)
+            val secondSub = subtitle(second)
             manager.deleteDownload(first.id)
             coroutineContext.job.children.toList().joinAll()
             assertFalse(File(first.filePath).exists())
             assertEquals("VIDEO", File(second.filePath).readText())
-            assertEquals(listOf(first.filePath), deleted)
+            assertFalse(firstSub.exists())
+            assertTrue(secondSub.isFile)
 
-            val shared = testManager(
-                initial = listOf(first.copy(filePath = second.filePath), second),
-                delete = { deleted.add(it) }
-            )
+            val shared = testManager(initial = listOf(first.copy(filePath = second.filePath), second))
             shared.deleteDownload(first.id)
             coroutineContext.job.children.toList().joinAll()
             assertTrue(File(second.filePath).exists())
-            assertEquals(listOf(first.filePath), deleted)
+            assertTrue(secondSub.isFile)
             shared.deleteDownload(second.id)
             coroutineContext.job.children.toList().joinAll()
             assertFalse(File(second.filePath).exists())
-            assertEquals(listOf(first.filePath, second.filePath), deleted)
+            assertFalse(secondSub.exists())
         }
     }
 
@@ -113,6 +112,28 @@ class DownloadManagerTest {
             assertEquals(2, starts)
             assertEquals(1, resolutions)
         }
+    }
+
+    @Test fun removingLegacyVideoKeepsOtherVideosWithLongerNamesAndTheirSidecars() = runBlocking {
+        val records = listOf("a_720P", "a_720P_720P").mapIndexed { index, name ->
+            val file = folder.newFile("$name.mp4")
+            folder.newFile("${name}_zh_Hans.json").writeText("subtitle $index")
+            folder.newFile("$name.danmaku.json").writeText("danmaku $index")
+            DownloadInfo("BV_$index", "BV", index.toLong(), name, "", 64, "720P",
+                file.absolutePath, status = DownloadInfo.STATUS_COMPLETED)
+        }
+        val missing = folder.root.resolve("a_720P_other.mp4")
+        val otherSubtitle = folder.newFile("a_720P_other_en.json")
+        val manager = testManager(initial = records + records.last().copy(id = "BV_2", filePath = missing.path))
+        manager.deleteDownload(records.first().id)
+        coroutineContext.job.children.toList().joinAll()
+        assertFalse(folder.root.resolve("a_720P.mp4").exists())
+        assertFalse(folder.root.resolve("a_720P_zh_Hans.json").exists())
+        assertFalse(folder.root.resolve("a_720P.danmaku.json").exists())
+        assertTrue(folder.root.resolve("a_720P_720P.mp4").isFile)
+        assertTrue(otherSubtitle.isFile)
+        assertEquals("subtitle 1", folder.root.resolve("a_720P_720P_zh_Hans.json").readText())
+        assertEquals("danmaku 1", folder.root.resolve("a_720P_720P.danmaku.json").readText())
     }
 
     @Test fun pauseCancelsInFlightAndQueuedResolutionButOtherPagesContinue() = runBlocking {

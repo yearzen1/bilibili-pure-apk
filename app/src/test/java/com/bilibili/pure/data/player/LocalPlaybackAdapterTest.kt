@@ -26,4 +26,17 @@ class LocalPlaybackAdapterTest {
     @Test fun missingMediaCannotProducePlayableEpisode() = runBlocking {
         assertNull(local.open(folder.root.resolve("missing.mp4").absolutePath))
     }
+
+    @Test fun relatedLegacyNamesDoNotMixSubtitleTracks() = runBlocking {
+        val short = folder.newFile("a_720P.mp4")
+        val long = folder.newFile("a_720P_720P.mp4")
+        folder.newFile("a_720P_zh_Hans.json").writeText("""{"body":[{"content":"第一条"}]}""")
+        folder.newFile("a_720P_720P_ai-zh.json").writeText("""{"body":[{"content":"第二条"}]}""")
+        val first = checkNotNull(local.open(short.absolutePath))
+        val second = checkNotNull(local.open(long.absolutePath))
+        assertEquals("zh_Hans", first.tracks.single().lan)
+        assertEquals("ai-zh", second.tracks.single().lan)
+        assertEquals("第一条", first.cues.getValue("zh_Hans").single().content)
+        assertEquals("第二条", second.cues.getValue("ai-zh").single().content)
+    }
 }

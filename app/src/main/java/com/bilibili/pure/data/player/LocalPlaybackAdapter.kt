@@ -31,8 +31,7 @@ class LocalPlaybackAdapter(
         val prefix = "${video.nameWithoutExtension}_"
         val tracks = mutableListOf<SubtitleTrack>()
         val cues = mutableMapOf<String, List<SubtitleCue>>()
-        for (file in video.parentFile?.listFiles().orEmpty()) {
-            if (!file.name.startsWith(prefix) || !DanmakuFileCodec.isSubtitleSidecar(file.name, video.name)) continue
+        for (file in DanmakuFileCodec.subtitleFiles(video, downloads().map { it.filePath })) {
             val language = file.name.removePrefix(prefix).removeSuffix(".json")
             val parsed = readSubtitle(file) ?: continue
             cues[language] = parsed
