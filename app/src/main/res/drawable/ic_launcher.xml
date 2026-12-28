@@ -4,12 +4,8 @@
     android:height="48dp"
     android:viewportWidth="48"
     android:viewportHeight="48">
-    <!-- Background circle -->
     <path
-        android:fillColor="#00A1D6"
-        android:pathData="M24,24m-24,0a24,24 0,1 1,48 0a24,24 0,1 1,-48 0" />
-    <!-- Play triangle -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M18,14L18,34L34,24Z" />
+        android:fillColor="#FA407A"
+        android:fillType="evenOdd"
+        android:pathData="M8,0 H26.4 C34.6,0 40,4.6 40,12 C40,16.4 37.9,19.9 34.3,21.7 C40.5,23.2 44,27.6 44,34 C44,42.5 37.9,48 27.2,48 H8 Q5,48 5,45 V3 Q5,0 8,0 Z M16.4,8.4 V18 H24.4 C27.6,18 29.6,16 29.6,13.1 C29.6,10.3 27.6,8.4 24.4,8.4 Z M16.4,26.4 V39.6 H24.7 C29.2,39.6 32.1,37.1 32.1,33 C32.1,28.9 29.2,26.4 24.7,26.4 Z" />
 </vector>
