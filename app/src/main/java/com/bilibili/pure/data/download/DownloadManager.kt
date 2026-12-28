@@ -5,7 +5,6 @@ import android.content.Intent
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.bilibili.pure.BilibiliApp
-import com.bilibili.pure.BuildConfig
 import com.bilibili.pure.data.api.BilibiliApi
 import com.bilibili.pure.data.danmaku.DanmakuFileCodec
 import com.bilibili.pure.data.model.DanmakuItem
@@ -15,10 +14,11 @@ import com.bilibili.pure.data.local.AppSettings
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.Request
 import java.io.File
-import java.io.FileOutputStream
-import java.util.concurrent.ConcurrentHashMap
+import java.io.IOException
 
 class DownloadManager(private val context: Context) {
 
@@ -49,9 +49,17 @@ class DownloadManager(private val context: Context) {
         }
     )
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    private val activeJobs = ConcurrentHashMap<String, Job>()
-    private val pausedBytes = ConcurrentHashMap<String, Long>()
-    private val resolvingIds = ConcurrentHashMap.newKeySet<String>()
+    private val activeJobs = mutableMapOf<String, Job>()
+    private val resolving = mutableMapOf<String, DownloadInfo>()
+    // 取消 Job 后阻塞中的 IO 仍可能未返回。新任务必须等旧文件流关闭。
+    private val fileLocks = Array(64) { Mutex() }
+    private fun fileLock(id: String) = fileLocks[id.hashCode() and fileLocks.lastIndex]
+    private val directory = File(context.getExternalFilesDir(null), "downloads")
+
+    init {
+        store.recover(directory)
+    }
+
     private val transferGate = DownloadTransferGate(MAX_CONCURRENT_DOWNLOADS)
     private val serviceLauncher = ForegroundServiceLauncher(
         start = {
@@ -60,9 +68,9 @@ class DownloadManager(private val context: Context) {
         onError = { e -> Log.e(TAG, "Failed to start download service", e) }
     )
 
-    var onProgressChanged: ((String, Long, Long, Long) -> Unit)? = null
-    var onStatusChanged: ((String, Int) -> Unit)? = null
-    var onDownloadsChanged: (() -> Unit)? = null
+    private var onProgressChanged: ((String, Long, Long, Long) -> Unit)? = null
+    private var onIdle: (() -> Unit)? = null
+    @Volatile var onDownloadsChanged: (() -> Unit)? = null
 
     private val queueCoordinator = DownloadQueueCoordinator(
         scope = scope,
@@ -89,55 +97,50 @@ class DownloadManager(private val context: Context) {
 
     private fun updateDownload(id: String, update: (DownloadInfo) -> DownloadInfo) {
         val updated = store.update(id, update) ?: return
-        onStatusChanged?.invoke(id, updated.status)
+        if (!updated.isActiveTask) notifyIfIdle()
         onDownloadsChanged?.invoke()
     }
 
-    private fun enqueuePendingDownloads(requests: List<DownloadInfo>): List<DownloadInfo> {
-        val queued = store.enqueuePending(requests).filter { resolvingIds.add(it.id) }
-        if (queued.isNotEmpty()) {
-            onDownloadsChanged?.invoke()
-        }
-        return queued
+    @Synchronized
+    internal fun bindService(
+        idle: () -> Unit,
+        progress: (String, Long, Long, Long) -> Unit
+    ) {
+        onIdle = idle
+        onProgressChanged = progress
+        notifyIfIdle()
     }
 
-    fun startDownload(
-        bvid: String,
-        cid: Long,
-        title: String,
-        cover: String,
-        quality: Int,
-        qualityDesc: String,
-        url: String,
-        overrideWifiOnly: Boolean = false,
-        page: Int = 1,
-        part: String = "",
-        aid: Long = 0,
-        durationSec: Long = 0
-    ) {
-        if (!overrideWifiOnly && AppSettings.wifiOnlyDownload && !AppSettings.isWifiConnected(context)) {
-            Log.d(TAG, "Download blocked: WiFi-only mode and not on WiFi")
-            return
+    @Synchronized
+    internal fun unbindService(idle: () -> Unit) {
+        // 正常停服后可能已接到下一次启动请求，迟到的 onDestroy 不能清除新的启动标记。
+        if (onIdle !== idle) return
+        onIdle = null
+        onProgressChanged = null
+        serviceLauncher.markStopped()
+    }
+
+    @Synchronized
+    private fun notifyIfIdle() {
+        if (store.all().any { it.isActiveTask }) return
+        val stop = onIdle ?: return
+        unbindService(stop)
+        stop()
+    }
+
+    @Synchronized
+    private fun enqueuePendingDownloads(requests: List<DownloadInfo>): List<DownloadInfo> {
+        val queued = store.enqueuePending(requests)
+        if (queued.isEmpty()) return emptyList()
+        if (!startForegroundService()) {
+            queued.forEach { info ->
+                updateDownload(info.id) { it.copy(status = DownloadInfo.STATUS_PAUSED) }
+            }
+            return emptyList()
         }
-        val info = buildDownloadInfo(
-            bvid = bvid,
-            cid = cid,
-            title = title,
-            cover = cover,
-            quality = quality,
-            qualityDesc = qualityDesc,
-            page = page,
-            part = part,
-            aid = aid,
-            durationSec = durationSec
-        )
-        val queued = enqueuePendingDownloads(listOf(info))
-        if (queued.isEmpty()) {
-            Log.d(TAG, "Download skipped: ${info.id}")
-            return
-        }
-        onStatusChanged?.invoke(info.id, DownloadInfo.STATUS_PENDING)
-        startResolvedDownload(queued.first(), url)
+        queued.forEach { resolving[it.id] = it }
+        onDownloadsChanged?.invoke()
+        return queued
     }
 
     private fun buildDownloadInfo(
@@ -152,16 +155,8 @@ class DownloadManager(private val context: Context) {
         aid: Long = 0,
         durationSec: Long = 0
     ): DownloadInfo {
-        val downloadsDir = File(context.getExternalFilesDir(null), "downloads")
-        if (!downloadsDir.exists()) downloadsDir.mkdirs()
-
-        val safeTitle = title.replace(Regex("[^\\w\\u4e00-\\u9fff\\-]"), "_").take(50)
-        val pagePrefix = if (part.isNotEmpty()) {
-            "P${page} ${part.replace(Regex("[^\\w\\u4e00-\\u9fff\\-]"), "_").take(30)}_"
-        } else {
-            ""
-        }
-        val file = File(downloadsDir, "${pagePrefix}${safeTitle}_${qualityDesc}.mp4")
+        directory.mkdirs()
+        val file = newVideoFile(directory)
         return DownloadInfo(
             id = "${bvid}_${cid}",
             bvid = bvid,
@@ -213,23 +208,7 @@ class DownloadManager(private val context: Context) {
                 durationSec = page.durationSec
             )
         }
-        val queued = queueCoordinator.enqueue(requests)
-        if (queued > 0) {
-            if (!startForegroundService()) {
-                requests.forEach { download ->
-                    activeJobs.remove(download.id)
-                    updateDownload(download.id) { current ->
-                        if (current.status == DownloadInfo.STATUS_PENDING) {
-                            current.copy(status = DownloadInfo.STATUS_PAUSED, speed = 0)
-                        } else {
-                            current
-                        }
-                    }
-                }
-            }
-            Log.d(TAG, "Batch download queued: $queued/${pages.size} pages for $bvid")
-        }
-        return queued
+        return queueCoordinator.enqueue(requests)
     }
 
     private suspend fun resolveDownloadUrl(download: DownloadInfo): String? {
@@ -248,47 +227,45 @@ class DownloadManager(private val context: Context) {
         return url
     }
 
+    @Synchronized
     private fun startResolvedDownload(info: DownloadInfo, url: String) {
-        resolvingIds.remove(info.id)
-        val current = getDownload(info.id)
-        if (current == null || current.status != DownloadInfo.STATUS_PENDING) {
-            Log.d(TAG, "Resolved download no longer pending: ${info.id}")
-            return
-        }
-        if (activeJobs[info.id]?.isActive == true) {
-            return
-        }
-        if (!startForegroundService()) {
-            updateDownload(info.id) { it.copy(status = DownloadInfo.STATUS_PAUSED, speed = 0) }
-            return
-        }
-        activeJobs[info.id] = scope.launch {
-            transferGate.run {
-                downloadFile(current, url)
+        // 只接受本次入队对象的回调，防止暂停、删除再入队后旧地址覆盖新任务。
+        if (resolving[info.id] !== info) return
+        resolving.remove(info.id)
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            fileLock(info.id).withLock {
+                transferGate.run { downloadFile(info, url) }
             }
         }
+        activeJobs[info.id] = job
+        job.invokeOnCompletion {
+            synchronized(this) {
+                if (activeJobs[info.id] === job) activeJobs.remove(info.id)
+            }
+        }
+        job.start()
     }
 
+    @Synchronized
     private fun markResolutionFailed(info: DownloadInfo) {
-        resolvingIds.remove(info.id)
-        val current = getDownload(info.id) ?: return
-        if (current.status != DownloadInfo.STATUS_PENDING) return
+        if (resolving[info.id] !== info) return
+        resolving.remove(info.id)
         updateDownload(info.id) { it.copy(status = DownloadInfo.STATUS_FAILED, speed = 0) }
-        Log.w(TAG, "Batch download failed to resolve: ${info.id}")
+        Log.w(TAG, "Download failed to resolve: ${info.id}")
     }
 
     /** @return true 表示服务已启动或已在运行；false 表示被系统限制、已记录日志。 */
     private fun startForegroundService(): Boolean = serviceLauncher.ensureStarted()
 
-    fun onServiceStopped() {
-        serviceLauncher.markStopped()
-    }
-
     private suspend fun downloadFile(info: DownloadInfo, url: String) {
         val file = File(info.filePath)
-        val startBytes = pausedBytes.remove(info.id) ?: file.length()
-
-        updateDownload(info.id) { it.copy(status = DownloadInfo.STATUS_DOWNLOADING) }
+        val startBytes = file.length()
+        val task = currentCoroutineContext()
+        fun publish(transform: (DownloadInfo) -> DownloadInfo) = synchronized(this) {
+            task.ensureActive()
+            updateDownload(info.id, transform)
+        }
+        publish { it.copy(status = DownloadInfo.STATUS_DOWNLOADING, fileSize = startBytes) }
 
         try {
             val requestBuilder = Request.Builder()
@@ -306,100 +283,54 @@ class DownloadManager(private val context: Context) {
                 requestBuilder.header("Range", "bytes=$startBytes-")
             }
 
-            val request = requestBuilder.build()
             val client = BilibiliApi.httpClient
-
-            withContext(Dispatchers.IO) {
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        throw Exception("HTTP ${response.code}")
-                    }
-
-                    val body = response.body ?: throw Exception("Empty response body")
-                    val contentLength = body.contentLength()
-                    val totalSize = if (startBytes > 0 && contentLength > 0) {
-                        startBytes + contentLength
-                    } else if (contentLength > 0) {
-                        contentLength.toLong()
-                    } else {
-                        -1L
-                    }
-
-                    if (totalSize > 0) {
-                        updateDownload(info.id) { it.copy(totalSize = totalSize) }
-                    }
-
-                    body.byteStream().use { input ->
-                        val outputStream = if (startBytes > 0) {
-                            FileOutputStream(file, true)
-                        } else {
-                            FileOutputStream(file)
-                        }
-
-                        outputStream.use { output ->
-                            val buffer = ByteArray(8192)
-                            var bytesRead: Int
-                            var totalRead = startBytes
-                            var lastSpeedTime = System.currentTimeMillis()
-                            var lastSpeedBytes = startBytes
-
-                            while (input.read(buffer).also { bytesRead = it } != -1) {
-                                ensureActive()
-                                output.write(buffer, 0, bytesRead)
-                                totalRead += bytesRead
-
-                                val currentSize = file.length()
-                                val now = System.currentTimeMillis()
-                                val elapsed = now - lastSpeedTime
-                                if (elapsed >= 1000) {
-                                    val speed = ((currentSize - lastSpeedBytes) * 1000) / elapsed
-                                    lastSpeedTime = now
-                                    lastSpeedBytes = currentSize
-                                    onProgressChanged?.invoke(info.id, currentSize, totalSize, speed)
-                                    updateDownload(info.id) { it.copy(fileSize = currentSize, speed = speed) }
-                                }
-                            }
-
-                            updateDownload(info.id) { it.copy(fileSize = file.length(), speed = 0) }
-                        }
+            var response = client.newCall(requestBuilder.build()).execute()
+            if (startBytes > 0 && response.code == 416) {
+                response.close()
+                task.ensureActive()
+                response = client.newCall(requestBuilder.removeHeader("Range").build()).execute()
+            }
+            response.use {
+                val body = it.body ?: throw IOException("Empty response body")
+                val plan = TransferPlan.fromResponse(
+                    if (it.request.header("Range") != null) startBytes else 0,
+                    it.code, it.header("Content-Range"), body.contentLength(), info.totalSize
+                )
+                publish { current -> current.copy(totalSize = plan.total, fileSize = plan.offset) }
+                plan.write(file, body.byteStream()) { size, speed ->
+                    synchronized(this) {
+                        publish { current -> current.copy(fileSize = size, speed = speed) }
+                        onProgressChanged?.invoke(info.id, size, plan.total, speed)
                     }
                 }
             }
-
-            updateDownload(info.id) {
-                it.copy(
-                    status = DownloadInfo.STATUS_COMPLETED,
-                    fileSize = file.length()
-                )
-            }
-            Log.d(TAG, "Download completed: ${info.id} size=${file.length()}")
-            DownloadNotificationHelper.showCompleted(context, info.title)
-
-            downloadSubtitles(info, file)
-            downloadDanmaku(info, file)
-
-            checkAllDone()
-
+            publish { it.copy(status = DownloadInfo.STATUS_COMPLETED, fileSize = file.length(), speed = 0) }
         } catch (e: CancellationException) {
-            val currentSize = file.length()
-            pausedBytes[info.id] = currentSize
-            updateDownload(info.id) {
-                it.copy(
-                    status = DownloadInfo.STATUS_PAUSED,
-                    fileSize = currentSize
-                )
-            }
-            Log.d(TAG, "Download paused: ${info.id} at $currentSize bytes")
+            throw e
         } catch (e: Exception) {
-            val currentSize = file.length()
-            val isWifiOnlyBlocked = AppSettings.wifiOnlyDownload && !AppSettings.isWifiConnected(context)
-            updateDownload(info.id) {
+            val blocked = AppSettings.wifiOnlyDownload && !AppSettings.isWifiConnected(context)
+            publish {
                 it.copy(
-                    status = if (isWifiOnlyBlocked) DownloadInfo.STATUS_PAUSED else DownloadInfo.STATUS_FAILED,
-                    fileSize = currentSize
+                    status = if (blocked) DownloadInfo.STATUS_PAUSED else DownloadInfo.STATUS_FAILED,
+                    fileSize = file.length(), speed = 0
                 )
             }
             Log.e(TAG, "Download failed: ${info.id}", e)
+            return
+        }
+
+        try {
+            DownloadNotificationHelper.showCompleted(context, info.title)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Download notification unavailable", e)
+        }
+        try {
+            downloadSubtitles(info, file)
+            downloadDanmaku(info, file)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Sidecar download failed: ${info.id}", e)
         }
     }
 
@@ -418,6 +349,7 @@ class DownloadManager(private val context: Context) {
             val baseName = videoFile.nameWithoutExtension
             val dir = videoFile.parentFile ?: return
             for (track in tracks) {
+                currentCoroutineContext().ensureActive()
                 try {
                     val body = repository.getSubtitleContent(track.subtitleUrl).getOrNull() ?: continue
                     val subFile = File(dir, "${baseName}_${track.lan}.json")
@@ -425,10 +357,14 @@ class DownloadManager(private val context: Context) {
                         subFile.writeText(Gson().toJson(body))
                     }
                     Log.d(TAG, "Subtitle saved: ${subFile.name} (${body.body.size} cues)")
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "Subtitle download failed for ${track.lan}: ${e.message}")
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Subtitle tracks fetch failed: ${e.message}")
         }
@@ -501,13 +437,14 @@ class DownloadManager(private val context: Context) {
         }
     }
 
+    @Synchronized
     fun pauseDownload(id: String) {
-        activeJobs.remove(id)?.cancel()
-        val currentSize = File(getDownload(id)?.filePath ?: "").length()
-        if (currentSize > 0) {
-            pausedBytes[id] = currentSize
+        val download = getDownload(id)?.takeIf { it.isActiveTask } ?: return
+        resolving.remove(id)
+        activeJobs[id]?.cancel()
+        updateDownload(id) {
+            it.copy(status = DownloadInfo.STATUS_PAUSED, fileSize = File(download.filePath).length(), speed = 0)
         }
-        updateDownload(id) { it.copy(status = DownloadInfo.STATUS_PAUSED, fileSize = currentSize) }
     }
 
     fun pauseForWifi() {
@@ -521,49 +458,18 @@ class DownloadManager(private val context: Context) {
         }
     }
 
+    @Synchronized
     fun resumeDownload(id: String) {
         val download = getDownload(id) ?: return
         if (download.status != DownloadInfo.STATUS_PAUSED && download.status != DownloadInfo.STATUS_FAILED) return
-
-        if (!startForegroundService()) {
-            updateDownload(id) { it.copy(status = DownloadInfo.STATUS_PAUSED, speed = 0) }
-            return
-        }
-        activeJobs[id] = scope.launch {
-            val url = try {
-                resolveDownloadUrl(download)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to get download URL for ${download.bvid}", e)
-                null
-            }
-            if (url.isNullOrEmpty()) {
-                updateDownload(id) { current ->
-                    if (current.status == DownloadInfo.STATUS_PAUSED) {
-                        current.copy(status = DownloadInfo.STATUS_FAILED, speed = 0)
-                    } else {
-                        current
-                    }
-                }
-                checkAllDone()
-                return@launch
-            }
-            transferGate.run {
-                downloadFile(download, url)
-            }
-        }
+        queueCoordinator.enqueue(listOf(download))
     }
 
+    @Synchronized
     fun cancelDownload(id: String) {
-        activeJobs.remove(id)?.cancel()
-        pausedBytes.remove(id)
-        resolvingIds.remove(id)
-        val download = store.remove(id)
-        if (download != null) {
-            File(download.filePath).delete()
-            deleteSidecarFiles(download.filePath)
-        }
+        val removed = store.remove(id) ?: return
+        purge(removed)
+        notifyIfIdle()
         onDownloadsChanged?.invoke()
     }
 
@@ -571,16 +477,22 @@ class DownloadManager(private val context: Context) {
         cancelDownload(id)
     }
 
-    private fun checkAllDone() {
-        // No foreground service to stop
+    @Synchronized
+    fun clearCompleted() {
+        store.removeCompleted().forEach(::purge)
+        onDownloadsChanged?.invoke()
     }
 
-    fun clearCompleted() {
-        store.removeCompleted().forEach { download ->
-            File(download.filePath).delete()
-            deleteSidecarFiles(download.filePath)
+    private fun purge(download: DownloadInfo) {
+        resolving.remove(download.id)
+        activeJobs[download.id]?.cancel()
+        if (store.all().any { it.filePath.equals(download.filePath, ignoreCase = true) }) return
+        scope.launch {
+            fileLock(download.id).withLock {
+                File(download.filePath).delete()
+                deleteSidecarFiles(download.filePath)
+            }
         }
-        onDownloadsChanged?.invoke()
     }
 
     private fun deleteSidecarFiles(videoFilePath: String) {

@@ -1,6 +1,7 @@
 package com.bilibili.pure.data.download
 
 import com.bilibili.pure.data.model.DownloadInfo
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -15,27 +16,33 @@ internal class DownloadListStore(
 
     fun all(): List<DownloadInfo> = synchronized(lock) { readAll() }
 
+    fun recover(directory: File) = synchronized(lock) {
+        val records = readAll()
+        val restored = recoverDownloads(records, directory)
+        if (restored != records) writeAll(restored)
+    }
+
     fun enqueuePending(requests: List<DownloadInfo>): List<DownloadInfo> = synchronized(lock) {
         if (requests.isEmpty()) {
             return@synchronized emptyList()
         }
         val current = readAll().associateBy { it.id }.toMutableMap()
         val queued = mutableListOf<DownloadInfo>()
-        var changed = false
         for (request in requests) {
             val existing = current[request.id]
             if (existing != null &&
-                existing.status != DownloadInfo.STATUS_PENDING &&
                 existing.status != DownloadInfo.STATUS_PAUSED &&
                 existing.status != DownloadInfo.STATUS_FAILED
             ) {
                 continue
             }
-            current[request.id] = request
-            changed = true
-            queued.add(request)
+            // 重复加入暂停任务时复用旧断点。换画质需要先删除旧任务。
+            if (existing != null && existing.quality != request.quality) continue
+            val pending = (existing ?: request).copy(status = DownloadInfo.STATUS_PENDING, speed = 0)
+            current[request.id] = pending
+            queued.add(pending)
         }
-        if (changed) {
+        if (queued.isNotEmpty()) {
             writeAll(current.values.toList())
         }
         queued

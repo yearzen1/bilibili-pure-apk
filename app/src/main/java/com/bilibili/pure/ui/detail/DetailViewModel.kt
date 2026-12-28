@@ -98,6 +98,7 @@ data class DetailUiState(
     val replyThreads: Map<Long, ReplyThread> = emptyMap(),
     val expandedReplies: Set<Long> = emptySet(),
     val nextCursor: Int = 0,
+    val commentPageFailed: Boolean = false,
     val hasMoreComments: Boolean = true,
     val loadingMore: Boolean = false,
     val isFavorited: Boolean = false,
@@ -132,6 +133,12 @@ class DetailViewModel(
 
     private val _uiState = MutableStateFlow(DetailUiState())
     val uiState: StateFlow<DetailUiState> = _uiState.asStateFlow()
+    internal val downloads by lazy {
+        val app = BilibiliApp.instance
+        val manager = com.bilibili.pure.data.download.DownloadManager.getInstance(app)
+        DownloadActions(manager::getDownload, repository::getPlayUrlDash, manager::startBatchDownload)
+    }
+
     private var commentsRequestGeneration = 0L
 
     private fun startCommentRequest(): Long {
@@ -462,6 +469,7 @@ class DetailViewModel(
             comments = null,
             pinnedComments = emptyList(),
             nextCursor = 0,
+            commentPageFailed = false,
             hasMoreComments = true,
             loadingMore = false,
             loadingComments = true,
@@ -546,7 +554,7 @@ class DetailViewModel(
         val requestedCursor = state.nextCursor
         val requestGeneration = commentsRequestGeneration
         viewModelScope.launch {
-            _uiState.value = state.copy(loadingMore = true)
+            _uiState.value = state.copy(loadingMore = true, commentPageFailed = false)
             repository.getComments(aid, page = requestedCursor, mode = state.commentSortMode)
                 .onSuccess { commentList ->
                     if (!isCurrentCommentRequest(requestGeneration, commentsRequestGeneration)) return@onSuccess
@@ -569,7 +577,7 @@ class DetailViewModel(
                 .onFailure {
                     if (!isCurrentCommentRequest(requestGeneration, commentsRequestGeneration)) return@onFailure
                     Log.e(BilibiliApp.TAG, "load more comments failed", it)
-                    _uiState.value = _uiState.value.copy(loadingMore = false)
+                    _uiState.value = _uiState.value.copy(loadingMore = false, commentPageFailed = true)
                 }
         }
     }
