@@ -86,6 +86,18 @@ class UpdateFlowStateTest {
         assertEquals(UpdateUiState.Error("无法打开安装程序"), state.state.value)
     }
 
+    @Test fun cachedFileIsRecheckedAtConfirmationTime() {
+        val downloader = FakeDownloader().apply { existing = File("cached.apk") }
+        val state = UpdateFlowState(CoroutineScope(Dispatchers.Unconfined), downloader,
+            FakeSource(Result.success(info), true), { "" }, {})
+        state.startDownload(info)
+        val ready = state.state.value as UpdateUiState.LocalReady
+        downloader.existing = null
+        state.installOrAskPermission(ready.file)
+        assertEquals(0, downloader.installAttempts)
+        assertEquals(UpdateUiState.Error("更新包校验失败，请重新下载"), state.state.value)
+    }
+
     // --- CheckMode.Auto (startup) ---
 
     @Test

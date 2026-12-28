@@ -132,6 +132,15 @@ class UpdateFlowState(
     }
 
     fun installOrAskPermission(file: File) {
+        val ready = _state.value as? UpdateUiState.LocalReady ?: return
+        if (ready.file == file) installVerified(ready.info, file)
+    }
+
+    private fun installVerified(info: UpdateInfo, file: File) {
+        if (downloader.findExisting(info.tagName, info.apkSize) != file) {
+            _state.value = UpdateUiState.Error("更新包校验失败，请重新下载")
+            return
+        }
         _state.value = UpdateUiState.Idle
         if (downloader.hasInstallPermission()) {
             if (!downloader.install(file)) _state.value = UpdateUiState.Error("无法打开安装程序")
@@ -181,12 +190,7 @@ class UpdateFlowState(
                     }
                 }
             ).onSuccess { file ->
-                val verified = downloader.findExisting(info.tagName, info.apkSize)
-                if (verified == null || verified != file) {
-                    _state.value = UpdateUiState.Error("更新包校验失败，请重新下载")
-                } else {
-                    installOrAskPermission(verified)
-                }
+                installVerified(info, file)
             }.onFailure { e ->
                 if (e is CancellationException) {
                     _state.value = UpdateUiState.Idle
