@@ -39,7 +39,7 @@ SearchScreen → SearchViewModel → SearchPager → SearchPort  (:domain)
 
 | 领域 | 选择 | 考虑 |
 | --- | --- | --- |
-| UI 与导航 | Jetpack Compose、Material3、Navigation Compose | 单 Activity 路由由 `Routes` 描述，全屏和竖屏共用播放器 |
+| UI 与导航 | Jetpack Compose、Material3、Navigation Compose | 单 Activity 路由由 `Routes` 描述，窗口宽度决定导航布局，详情页内嵌与全屏共用播放器 |
 | 视频 | Media3 ExoPlayer 1.4.1 | 在线可合并 DASH 音视频轨，下载使用渐进式地址，省去本地转封装 |
 | 网络 | Retrofit、OkHttp 4.12 | 集中配置请求头、会话 Cookie 范围和有限重试 |
 | 图片 | Coil 2.6、Telephoto 0.12 | 支持评论 GIF、大图缩放和拖拽 |

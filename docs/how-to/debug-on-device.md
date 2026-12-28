@@ -34,16 +34,16 @@ if (!$appPid) { throw "请先启动应用" }
 
 ## 验证一次改动的通用流程
 
-1. `adb logcat -c` 清空日志
+1. 启动应用并按上文获取进程号，记录开始时间
 2. 在设备上复现操作
 3. 抓取对应 TAG 日志，确认无 `FATAL EXCEPTION`、`Player: ERROR_CODE_`
-4. 需要复现熄屏类问题时，用 `adb shell settings put system screen_off_timeout 15000` 缩短息屏时间，测完还原（`2147483647` 表示永不熄屏）
+4. 排查自动熄屏时，先记下系统原有的休眠时间，再临时调短。分别在播放、缓冲和暂停时观察屏幕，测完恢复原设置。
 
 ## 常见问题
 
 | 现象 | 处理 |
 | --- | --- |
-| `--pid` 为空导致 logcat 报错 | App 未在前台运行，先 `am start -n com.bilibili.pure/.MainActivity` |
+| `--pid` 为空导致 logcat 报错 | App 未在前台运行，普通版可用 `& $adb shell am start -n com.bilibili.pure/.MainActivity` 启动 |
 | 日志刷屏难以定位 | 用 `-s BiliPure:V` 或 `*:E` 过滤，必要时再配合 `Select-String` 搜索关键字 |
 | 无线调试反复断开 | 重新 `adb connect`，或在开发者选项里重新配对 |
 

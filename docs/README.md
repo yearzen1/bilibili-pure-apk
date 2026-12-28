@@ -1,14 +1,11 @@
 # 文档导航
 
-本项目文档按 [Diátaxis](https://diataxis.fr/) 分类。当前使用其中三类：**操作指南**（工作+行动）、**参考**（工作+认知）、**解释**（学习+认知）；教程（学习+行动）暂缺，入门直接看操作指南。每篇只服务一种需求。
-
-## 按需求找文档
-
-v2.0.0 的更新入口在「设置 → 其他 → 检查更新」。如果这里显示「界面预览版」，请参阅[构建与安装](how-to/build-and-install.md)中的包名说明。
+普通用户请从[安装与升级](how-to/install-and-update.md)开始。开发者可查看[构建与安装](how-to/build-and-install.md)或按下表查找实现说明。
 
 | 我想… | 文档 | 类型 |
 | --- | --- | --- |
-| 从零把 App 跑起来 | [构建与安装](how-to/build-and-install.md) | 操作指南 |
+| 下载 APK、覆盖升级、找回更新入口 | [安装与升级](how-to/install-and-update.md) | 操作指南 |
+| 从源码构建并安装 | [构建与安装](how-to/build-and-install.md) | 操作指南 |
 | 在真机上看日志、抓崩溃 | [真机调试与日志](how-to/debug-on-device.md) | 操作指南 |
 | 查当前有哪些功能和设置项 | [功能清单](reference/features.md) | 参考 |
 | 查调用了哪些 B 站接口 | [B 站 API 清单](reference/api-endpoints.md) | 参考 |
@@ -24,6 +21,7 @@ v2.0.0 的更新入口在「设置 → 其他 → 检查更新」。如果这里
 docs/
 ├── README.md                 # 本文件：导航
 ├── how-to/                   # 目标明确的操作步骤
+│   ├── install-and-update.md
 │   ├── build-and-install.md
 │   └── debug-on-device.md
 ├── reference/                # 可查证的事实：清单、接口、结构

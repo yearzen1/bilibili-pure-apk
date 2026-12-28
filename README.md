@@ -1,8 +1,14 @@
 # Bilibili Pure APK
 
-轻量级第三方 Bilibili Android 客户端：用 Media3 ExoPlayer 原生播放替换官方 WebView 播放器，没有推荐流和广告，只保留搜索、播放、收藏这些核心功能。
+BiliPure 是一款轻量级第三方 Bilibili Android 客户端，支持 Android 7.0 及以上版本。打开应用即可搜索视频，点击详情页封面开始播放。没有推荐流和广告。
 
-[最新版本](https://github.com/yearzen1/bilibili-pure-apk/releases/latest) · [问题反馈](https://github.com/yearzen1/bilibili-pure-apk/issues) · [文档导航](docs/README.md)
+[下载最新版](https://github.com/yearzen1/bilibili-pure-apk/releases/latest) · [安装与升级](docs/how-to/install-and-update.md) · [问题反馈](https://github.com/yearzen1/bilibili-pure-apk/issues) · [文档导航](docs/README.md)
+
+## 安装或升级到 v2.0.0
+
+- **首次安装**　用 Android 设备下载 [bilibili-pure-apk-v2.0.0.apk](https://github.com/yearzen1/bilibili-pure-apk/releases/download/v2.0.0/bilibili-pure-apk-v2.0.0.apk)，打开文件并按系统提示安装。
+- **已有旧版**　在设置中选择「检查更新」，或打开上面的 APK 覆盖安装。请保留原应用，卸载会清除应用私有数据和离线视频。
+- **确认版本**　打开「我的 → 设置 → 其他」，「检查更新」右侧应显示 `v2.0.0`。如果看到「界面预览版」，请打开普通版 BiliPure。
 
 ## 能做什么
 
@@ -16,33 +22,23 @@
 
 完整功能与设置项清单见 [功能清单](docs/reference/features.md)。
 
-## 快速开始
+## 从源码构建
 
-环境：JDK 17、Android SDK 34（Platform 34 + Platform-Tools，需自行安装，仓库不附带 SDK）。
+使用 JDK 17 和 Android SDK 34。先将 `ANDROID_HOME` 指向仓库内的 `android-sdk/`，或在本机 `local.properties` 中指定相同路径。SDK 需自行安装。
 
-```bash
-./gradlew :app:assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-```
-
-首次构建前需让 Gradle 找到 SDK：在 `local.properties` 写入 `sdk.dir=<你的 SDK 路径>`，或设置环境变量 `ANDROID_HOME`。Windows 下的完整步骤与常见报错见 [构建与安装](docs/how-to/build-and-install.md)。
-
-## 文档
-
-文档按 [Diátaxis](https://diataxis.fr/) 分为操作指南 / 参考 / 解释三类，按需求查：
-
-| 我想… | 入口 |
+| 环境 | 构建命令 |
 | --- | --- |
-| 学：把项目跑起来 | [构建与安装](docs/how-to/build-and-install.md) |
-| 做：在真机上调 bug | [真机调试与日志](docs/how-to/debug-on-device.md) |
-| 查：有哪些功能/接口/文件 | [docs/reference](docs/reference/features.md) |
-| 懂：为什么这样实现 | [docs/explanation](docs/explanation/architecture.md) |
+| Windows PowerShell | `.\gradlew.bat :app:assembleDebug` |
+| Linux / macOS | `./gradlew :app:assembleDebug` |
 
-全部文档索引见 [docs/README.md](docs/README.md)。
+APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。如需与已安装的发布版并存，可按[构建与安装](docs/how-to/build-and-install.md)生成预览包。
 
-## 兼容性
+## 开发文档
 
-Android 7.0+（`minSdk = 24`）。日常在小米/红米设备验证，另在 Android 15 模拟器上跑通。
+- [真机调试与日志](docs/how-to/debug-on-device.md)
+- [项目结构](docs/reference/project-structure.md)与[架构说明](docs/explanation/architecture.md)
+- [B 站 API 清单](docs/reference/api-endpoints.md)
+- [播放、下载与进度同步](docs/explanation/playback-and-downloads.md)
 
 ## 免责声明
 
