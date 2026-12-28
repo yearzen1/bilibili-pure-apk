@@ -24,12 +24,11 @@ import kotlinx.coroutines.launch
 
 /** 应用级客户端。请求执行时读取当前会话，退出后无需重建网络栈。 */
 class BilibiliClient(
-    val buvid3: String,
+    private val buvid3: String,
     private val session: () -> LoginSession?
 ) {
     private val baseUrl = "https://api.bilibili.com/"
-    val loginCookies: String get() = session()?.cookies.orEmpty()
-    val biliJct: String get() = session()?.csrf.orEmpty()
+
 
     private var wbiImgKey: String? = null
     private var wbiSubKey: String? = null
@@ -67,26 +66,30 @@ class BilibiliClient(
         }
     }
 
+    internal val navigationClient by lazy {
+        OkHttpClient.Builder()
+            .addNetworkInterceptor(SessionCookieBoundary)
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                val orig = chain.request()
+                val loginCookies = session()?.cookies.orEmpty()
+                val builder = orig.newBuilder()
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+                    .header("Referer", "https://www.bilibili.com/")
+                    .header("Cookie", "buvid3=$buvid3${if (loginCookies.isNotEmpty()) "; $loginCookies" else ""}")
+                chain.proceed(builder.build())
+            }
+            .build()
+    }
+
     private fun fetchWbiKeys(): Pair<String, String>? {
         return try {
-            val client = OkHttpClient.Builder()
-                .protocols(listOf(Protocol.HTTP_1_1))
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(10, TimeUnit.SECONDS)
-                .addInterceptor { chain ->
-                    val orig = chain.request()
-                    val builder = orig.newBuilder()
-                        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-                        .header("Referer", "https://www.bilibili.com/")
-                        .header("Cookie", "buvid3=$buvid3${if (loginCookies.isNotEmpty()) "; $loginCookies" else ""}")
-                    chain.proceed(builder.build())
-                }
-                .build()
             val request = okhttp3.Request.Builder()
                 .url("${baseUrl}x/web-interface/nav")
                 .build()
-            val response = client.newCall(request).execute()
-            val body = response.body?.string()
+            val body = navigationClient.newCall(request).execute().use { it.body?.string() }
             if (body != null) {
                 val navResp = com.google.gson.Gson().fromJson(body, java.util.Map::class.java)
                 val data = navResp["data"] as? java.util.Map<*, *>
@@ -196,6 +199,7 @@ class BilibiliClient(
 
     val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .addNetworkInterceptor(SessionCookieBoundary)
             .protocols(listOf(Protocol.HTTP_1_1))
             .connectionSpecs(listOf(
                 ConnectionSpec.Builder(ConnectionSpec.RESTRICTED_TLS)
