@@ -49,6 +49,7 @@ internal fun rememberMedia3Playback(
     return media
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class Media3Playback(
     context: Context,
     mediaClient: Call.Factory,

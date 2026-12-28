@@ -18,6 +18,19 @@ class ProgressSyncTest {
         sync.report(1, 2, 3)
     }
 
+    @Test fun accountSwitchStopsFlushWithoutMutatingNewQueue() = runBlocking {
+        var current = first
+        val entries = listOf(PendingReportEntry(1, 2, 10, 1), PendingReportEntry(2, 3, 20, 2))
+        val sent = mutableListOf<Long>()
+        val sync = ProgressSync({ current }, { entries }, { _, _, _ -> fail() }, { _, _ -> fail() }) { _, _, _, seconds ->
+            sent.add(seconds)
+            current = Owner("2")
+            true
+        }
+        sync.flush()
+        assertEquals(listOf(20L), sent)
+    }
+
     @Test fun logoutStopsFlushBeforeNextEntry() = runBlocking {
         var current: Owner? = first
         val entries = listOf(PendingReportEntry(1, 2, 10, 1), PendingReportEntry(2, 3, 20, 2))
