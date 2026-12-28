@@ -13,9 +13,16 @@ android {
         targetSdk = 34
         versionCode = 10800
         versionName = "1.8.0"
+        manifestPlaceholders["appLabel"] = "BiliPure"
     }
 
     buildTypes {
+        debug {
+            if (providers.gradleProperty("uiPreview").isPresent) {
+                applicationIdSuffix = ".preview"
+                manifestPlaceholders["appLabel"] = "BiliPure UI"
+            }
+        }
         release {
             isMinifyEnabled = true
             proguardFiles(
