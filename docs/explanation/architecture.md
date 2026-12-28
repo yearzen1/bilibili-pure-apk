@@ -1,70 +1,65 @@
 # 架构说明
 
-## 问题背景
+## 模块和依赖方向
 
-B 站官方客户端的播放页依赖 WebView + H5 播放器，功能齐全但体积大、耗电高、交互卡顿。本项目只想要「搜索 → 看视频」这条主链路，于是用原生 Compose + ExoPlayer 重写界面与播放，共用 B 站 Web 端接口。
+项目的主链路是「搜索 → 详情 → 播放」。在线和离线播放共用播放器，分别从网络接口和本地下载记录中获取视频。Gradle 工程有两个模块，依赖方向为 `:app → :domain`。
 
-## 技术栈与选型理由
-
-| 领域 | 选择 | 为什么 |
+| 模块 | 负责什么 | 依赖边界 |
 | --- | --- | --- |
-| 播放器 | Media3 ExoPlayer 1.4.1 + `media3-exoplayer-dash` | 原生解码、支持 DASH 多轨合并、可精确控制手势与倍速；Media3 是官方维护的继任者 |
-| 网络 | Retrofit2 + OkHttp 4.12 | 拦截器可集中处理 B 站要求的 Cookie/UA/签名；复用同一客户端给 Coil |
-| 图片 | Coil 2.6（自定义 OkHttp） | 直接复用带鉴权头的客户端，避免 CDN 图片 403；`coil-gif` 支持评论 GIF |
-| 图片查看 | Telephoto 0.12 | 评论大图缩放与拖拽成熟，避免自己处理多点触控 |
-| UI | Jetpack Compose + Material3 | 状态驱动，播放器控制栏可用状态更新而非 `findViewWithTag` |
-| 导航 | Navigation Compose | 单 Activity 路由表，参数集中在 `Routes` |
-| 二维码 | ZXing 3.5 | 扫码登录生成二维码 |
-| 下载 | OkHttp 流式写文件 + 前台服务 | 不需要额外下载库；前台服务提供通知，进程重启后允许手动恢复 |
+| `:domain` | 领域模型、业务接口、选集与画质规则、下载任务状态、进度补传等 | Kotlin/JVM 和协程，独立于 Android、Compose、Retrofit、OkHttp 和 Gson |
+| `:app` | 页面、ViewModel、网络与本地存储、播放器、前台服务，以及这些对象的装配 | 实现领域接口，处理 Android 生命周期和外部数据格式 |
 
-## 分层
+以搜索为例，调用方向和接口实现关系如下。
 
 ```text
-Compose Screen  ──观察状态──▶  ViewModel  ──调用──▶  Repository  ──▶  Retrofit/OkHttp
-     │                           │                      │
-     └──用户事件──────────────────┘                 data/local（持久化）
+SearchScreen → SearchViewModel → SearchPager → SearchPort  (:domain)
+                                                  ↑ 实现
+                          BilibiliApi ← SearchRepository  (:app)
 ```
 
-- 搜索、详情、登录和播放的业务请求由 ViewModel 协调。详情页用 DownloadActions 准备画质和入队，单 P 与批量下载共用下载队列。
-- 仓库按业务分为 Auth、Search、Playback、History、Comment、Channel、Favorite。requestResult 将普通异常转换为失败，取消异常继续向上传播。
-- 列表页通过 QueryRunner 取消上一次查询并在提交前检查任务状态。播放器以请求代次隔离选集和字幕，进度归属以实际绑定的媒体为准。
-- **纯逻辑可测**：判断、解析、状态机抽成无 Android 依赖的函数（如 `KeepScreenOnLogic`、`CommentScrollAnchor`、`SubtitleParser`），配 JVM 单测。
+- 页面收集状态、发送用户操作。ViewModel 通过构造参数取得业务接口或用例。`ui` 不引用 `data`，`data` 也不引用 `ui`。
+- `data/api` 描述接口和网络行为。`data/model` 中的传输模型保留 Gson 字段名、接口包装和兼容解析。仓库检查响应，再通过 `toDomain()` 等转换得到 `domain.model` 对象。例如 `SearchRepository` 将搜索响应转换为视频列表与总页数，页面无需处理 `numPages` 或 `video_review`。
+- `requestResult` 将普通异常转为 `Result.failure`，遇到协程取消时继续抛出。`ArchitectureTest` 检查模块和包的依赖边界，`DomainMappingTest` 用 JSON 样例检查字段转换。
 
-## 关键取舍
+## 对象从哪里来
 
-### 原生播放 vs WebView
+1. `BilibiliApp` 持有应用级的 `SessionStore`、`BilibiliClient`、设置、网络状态、下载管理器和进度同步器。图片加载器也使用应用的网络客户端。
+2. `AppGraph` 将仓库、本地适配器、业务用例接到 `viewModelFactory`。例如详情页的 `DownloadActions` 使用下载队列和画质查询函数，播放器使用 `PlaybackPort`、`LocalPlaybackPort` 和 `PlaybackPreferencesPort`。
+3. `MainActivity` 建立 Compose 导航，通过 `LocalViewModels` 提供工厂，并提供设置、WiFi 状态、评论图片操作和更新流程工厂。ViewModel 随导航栈条目管理，页面退出后下载与进度同步仍可继续。
 
-代价是需要自己实现选集、画质、字幕、倍速与进度上报；收益是启动快、手势跟手、可后台下载。B 站播放地址接口足够稳定，因此选择原生。
+## 状态和并发
 
-### DASH 用于播放，渐进式用于下载
+- **列表**  `QueryRunner` 在提交新查询时取消旧任务，回写前再次检查任务是否有效。`SearchPager` 分开保存输入框和已提交关键词，翻页沿用已提交条件。`HistoryPager` 单独保存普通历史，`LoadHistoryPage` 根据关键词选择接口。
+- **详情**  评论翻页按当前视频、排序和请求代次判断结果归属，`domain.detail.CommentPageState` 表示翻页状态。自动加载失败后等待用户手动重试。
+- **登录**  `LoginAttempts` 限制同一登录页只有当前有效尝试可以提交一次。`SessionStore` 持久化凭证，每次登录建立新的会话对象。
+- **播放**  `PlaybackRequests` 区分分 P 和字幕请求。`Media3Playback` 记录真正交给播放器的 `BoundEpisode`，切换期间仍按原媒体归属保存位置。
+- **下载与补传**  下载任务先入持久化队列，再解析地址和写文件。`ProgressSync` 串行处理上报和补传，使用会话对象身份检查结果归属。
 
-播放走 `fnval=16`（DASH）：一次拿到全部清晰度，画质切换无需重新请求页面，`MergingMediaSource` 合并视频轨与音频轨。下载走 `fnval=1`（渐进式 MP4）：单 URL 直接落盘，省去音视频合并与转封装。
+## 技术栈与取舍
 
-### 单 Activity + Compose 导航
+| 领域 | 选择 | 考虑 |
+| --- | --- | --- |
+| UI 与导航 | Jetpack Compose、Material3、Navigation Compose | 单 Activity 路由由 `Routes` 描述，全屏和竖屏共用播放器 |
+| 视频 | Media3 ExoPlayer 1.4.1 | 在线可合并 DASH 音视频轨，下载使用渐进式地址，省去本地转封装 |
+| 网络 | Retrofit、OkHttp 4.12 | 集中配置请求头、会话 Cookie 范围和有限重试 |
+| 图片 | Coil 2.6、Telephoto 0.12 | 支持评论 GIF、大图缩放和拖拽 |
+| 登录 | ZXing 3.5、WebView | 原生生成二维码，短信和密码登录按需打开极验 |
+| 下载 | OkHttp、前台服务与通知 | 进程重启后保留任务，用户可以手动恢复 |
 
-全屏播放用状态机（`isFullscreen`）而非独立 Activity：避免旋转重建播放器、避免 SurfaceView 退出闪屏。返回键与系统栏由 `LaunchedEffect(isFullscreen)` 统一控制。
+## 数据放在哪里
 
-### 存储全部使用应用私有目录
+| 位置 | 内容 |
+| --- | --- |
+| `bili_prefs` | 登录凭证、搜索历史、本地分 P 进度、字幕偏好和待补传队列 |
+| `bili_settings` | 外观、播放、弹幕、网络限制等设置，由 `AppSettings` 读写 |
+| `bili_downloads` | 下载元数据，由 `DownloadListStore` 管理 |
+| 应用专属外部文件目录 | `downloads/` 存视频及附属文件，`updates/` 存安装包，卸载时随应用清理 |
 
-下载与更新包写入 `getExternalFilesDir(...)`：API 29+ 免存储权限，卸载即清理，不需要 SAF 交互。代价是文件不进入系统「下载」目录。
-
-### 不引入 WorkManager
-
-离线补传只在 App 启动与进入播放页时 flush（`PendingReportManager`，上限 20 条）。心跳本身 30 秒一次，错过几条对观看历史影响可接受，换来零额外依赖。
-
-### 无 Robolectric
-
-依赖 Android 环境的行为（播放器、WebView、SharedPreferences）不写单测，改由装机 + `adb logcat` 验证；核心纯逻辑由 JVM 测试验证。这是精度与成本的折中。
-
-## 数据与状态
-
-- **登录态**：`SESSDATA` / `bili_jct` / `DedeUserID` 存 SharedPreferences，`SessionStore` 统一恢复、提交和清理凭证。
-- **设置**：`AppSettings` 单例封装 `bili_settings`，读写集中，部分项用 Compose `mutableStateOf` 承载以便即时重组。
-- **播放进度**：服务端（`x/v2/history/report`）+ 本地（`PlaybackProgressManager`）双写，失败入队补传。
-- **列表状态**：ViewModel 内 `StateFlow`/Compose State，分页游标与去重逻辑在 ViewModel 完成（如搜索结果按 BVID 去重）。
+本地续播和服务端历史分别处理。补传由主界面启动后的延迟任务和播放页 ViewModel 初始化触发，未使用 WorkManager。应用进程退出后，队列等到下次触发再处理。
 
 ## 延伸阅读
 
-- 具体接口与反爬：[B 站接口防护](bilibili-api-defense.md)
-- 播放、字幕、下载细节：[播放与下载实现](playback-and-downloads.md)
-- 文件与包清单：[项目结构](../reference/project-structure.md)
+- [项目结构与测试入口](../reference/project-structure.md)
+- [登录与极验](login-and-captcha.md)
+- [B 站接口防护](bilibili-api-defense.md)
+- [播放与下载实现](playback-and-downloads.md)
