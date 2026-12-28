@@ -20,28 +20,19 @@ sdkmanager "platforms;android-34" "platform-tools"
 
 ## 步骤
 
-### 1. 让 Gradle 找到 SDK
+### 1. 配置仓库内的 SDK 和 JDK 17
 
-二选一：
-
-```properties
-# local.properties（仓库根目录，勿提交）
-sdk.dir=C\:\\Users\\<你>\\AppData\\Local\\Android\\Sdk
-```
+在项目根目录打开 PowerShell，确认 SDK 已安装至 `android-sdk/`，并检查本机 `local.properties` 中的 `sdk.dir` 是否指向同一目录。不要提交本机路径。
 
 ```powershell
-$env:ANDROID_HOME = "C:\Users\<你>\AppData\Local\Android\Sdk"
-```
-
-同时设置 JDK：
-
-```powershell
+$env:ANDROID_HOME = (Resolve-Path .\android-sdk).Path
 $env:JAVA_HOME = "C:\Program Files\Java\jdk-17"
+$adb = "$env:ANDROID_HOME\platform-tools\adb.exe"
+& $adb devices
+.\gradlew.bat :domain:test :app:testDebugUnitTest :app:testReleaseUnitTest
 ```
 
-Linux/macOS 用 `export JAVA_HOME=...` / `export ANDROID_HOME=...`。
-
-> 如果你把 SDK 放在项目目录（例如 `android-sdk/`），`ANDROID_HOME` 指向该目录即可；该目录在 `.gitignore` 中，不会被提交。
+Linux/macOS 使用 `export` 设置环境变量，并用 `./gradlew` 运行任务。
 
 ### 2. 编译 debug 包
 
@@ -54,7 +45,7 @@ Linux/macOS 用 `export JAVA_HOME=...` / `export ANDROID_HOME=...`。
 ### 3. 安装到设备
 
 ```powershell
-adb install -r app\build\outputs\apk\debug\app-debug.apk
+& $adb install -r app\build\outputs\apk\debug\app-debug.apk
 ```
 
 `adb` 在 SDK 的 `platform-tools\` 下；没加进 PATH 时用完整路径 `$env:ANDROID_HOME\platform-tools\adb.exe`。
@@ -66,10 +57,16 @@ adb install -r app\build\outputs\apk\debug\app-debug.apk
 ### 4. 验证
 
 ```powershell
-adb shell am start -n com.bilibili.pure/.MainActivity
+& $adb shell am start -n com.bilibili.pure/.MainActivity
 ```
 
 App 启动到搜索页即为成功。进一步验证日志见 [真机调试与日志](debug-on-device.md)。
+
+## 确认包名和更新入口
+
+普通构建使用 `com.bilibili.pure`。打开「设置 → 其他 → 检查更新」，v2.0.0 的版本号为 `2.0.0`，版本代码为 `20000`。
+
+如需与原应用并存，运行 `.\gradlew.bat -PuiPreview :app:assembleDebug`。预览包使用 `com.bilibili.pure.preview`，独立保存数据，关闭自动检查，并将手动入口替换为「界面预览版」。两种构建共用输出路径，发布前务必去掉 `-PuiPreview` 重新构建并核对包名。
 
 ## 常见问题
 

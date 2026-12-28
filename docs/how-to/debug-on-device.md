@@ -11,35 +11,32 @@ App 已安装到设备，需要抓日志定位崩溃、播放失败、接口报�
 
 ## 常用命令
 
-设 `$adb = "adb"`（platform-tools 已加入 PATH）或 `$adb = "$env:ANDROID_HOME\platform-tools\adb.exe"` 后按需执行。
+在 PowerShell 中启动应用后执行以下命令。调试预览版时，把 `$package` 改为 `com.bilibili.pure.preview`。应用重启后重新获取进程号。
 
-| 目的 | 命令 |
-| --- | --- |
-| 只看本 App 全部日志 | `$adb logcat --pid=$($adb shell pidof -s com.bilibili.pure)` |
-| 只看 Error | `$adb logcat *:E --pid=...` |
-| 看崩溃缓冲区 | `$adb logcat -b crash --pid=...` |
-| 按 TAG 过滤 | `$adb logcat -s BiliPure:V --pid=...` |
-| 清空后重新抓 | `$adb logcat -c`，再执行上面的命令 |
-| 导出到文件 | `$adb logcat --pid=... > log.txt` |
-| 截图 | `$adb exec-out screencap -p > shot.png` |
+```powershell
+$adb = "$env:ANDROID_HOME\platform-tools\adb.exe"
+$package = "com.bilibili.pure"
+$appPid = & $adb shell pidof -s $package
+if (!$appPid) { throw "请先启动应用" }
+& $adb logcat -d --pid=$appPid -s BiliPure:V AndroidRuntime:E
+```
 
-TAG 统一为 `BiliPure`（见 `BilibiliApp.TAG`），debug 包才会输出详细日志。
+去掉 `-d` 可持续查看日志。进程已经退出时，使用 `& $adb logcat -b crash -d` 查找对应包名。分享前请删去账号、搜索词等个人信息。
 
 ## 关键日志与含义
 
 | 关键字 | 含义 |
 | --- | --- |
-| `Player: state=READY/BUFFERING/ENDED` | ExoPlayer 状态机流转 |
-| `Player: isPlaying=true/false` | 播放/暂停切换 |
-| `Player: keepScreenOn=true/false` | 屏幕常亮开关是否生效（需在设置里开启「播放时屏幕常亮」） |
-| `periodic REPORT` / `pause REPORT` / `onDispose REPORT` | 观看进度上报时机 |
-| `PlayerScreen: entering bvid=... source=ONLINE/LOCAL` | 进入播放页及其来源 |
+| `search response: code=0` | 搜索接口成功返回 |
+| `Player: ERROR_CODE_` | Media3 播放错误代码 |
+| `Player: keepScreenOn=true/false` | 播放器是否保持亮屏 |
+| `Gesture: seek commit` | 手势松开后提交的目标位置 |
 
 ## 验证一次改动的通用流程
 
 1. `adb logcat -c` 清空日志
 2. 在设备上复现操作
-3. 抓取对应 TAG 日志，确认无 `FATAL EXCEPTION`、`Player: error=`
+3. 抓取对应 TAG 日志，确认无 `FATAL EXCEPTION`、`Player: ERROR_CODE_`
 4. 需要复现熄屏类问题时，用 `adb shell settings put system screen_off_timeout 15000` 缩短息屏时间，测完还原（`2147483647` 表示永不熄屏）
 
 ## 常见问题

@@ -33,7 +33,7 @@ app/src/main/java/com/bilibili/pure/
 │   └── update/         # 版本检查、APK 下载和安装
 ├── ui/
 │   ├── navigation/     # Screen、Routes
-│   ├── common/         # Dependencies.kt、QueryRunner.kt 与共享组件
+│   ├── common/         # AdaptiveUi.kt、依赖提供与共享组件
 │   ├── search/ detail/ channel/ history/ favorites/ following/
 │   ├── player/         # 播放页、Media3、控制栏、手势、字幕和弹幕
 │   ├── login/          # 扫码、短信、密码和极验
@@ -64,7 +64,7 @@ app/src/main/java/com/bilibili/pure/
 SearchScreen → SearchViewModel → SearchPager → SearchPort
     → SearchRepository → BilibiliApi → 接口模型 → toDomain()
 点击结果 → Routes.detail → DetailViewModel
-点击播放 → Routes.player → PlayerViewModel → PlaybackPort
+点击详情页封面 → DetailScreen → PlayerScreen → PlayerViewModel → PlaybackPort
     → selectMedia → Media3Playback.bind → ExoPlayer
 ```
 
@@ -92,6 +92,10 @@ Media3Playback.reportBoundPosition() → PlayerViewModel.reportProgress()
 ### 应用内更新
 
 `UpdateFlowState` 通过更新接口检查版本。`UpdateDownloader` 按发布版本定位安装包，检查文件大小、包名和版本名。需要下载时写入应用专属的 `updates/` 目录，安装前再次检查本地包和安装权限，通过 FileProvider 交给系统安装器。
+
+## 自适应导航与本机历史
+
+`AdaptiveUi.kt` 根据窗口宽度选择导航布局。`Navigation.kt` 定义底栏和侧栏入口。`AppGraph` 创建 `RecentVideoStore`，按当前用户读写本机观看记录，供搜索首页、历史页和「我的」使用。
 
 ## 测试
 

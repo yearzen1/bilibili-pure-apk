@@ -15,6 +15,8 @@
 
 ## 选集和播放页状态
 
+在详情页点击封面后，`DetailScreen` 嵌入 `PlayerScreen`。切换全屏时保留播放会话。在线媒体时长已知且播放位置达到 5 秒后，本机记录按 BVID 去重并置顶。清空本机列表会保留分 P 续播位置和云端历史。
+
 1. `PlayerViewModel.load()` 建立播放列表。在线由 `onlinePlaylist` 依次查找指定的 `cid`、上次观看的分 P 和首集。离线由 `localPlaylist` 筛选同一 BVID 的已完成记录并按分 P 排序。用户点选的本地记录已删除时显示错误，避免误播其他集。
 2. `selectPage()` 读取目标分 P 的续播位置。在线加载播放地址、字幕轨和缩略图，离线通过 `LocalPlaybackAdapter` 打开文件。`PlaybackRequests` 为分 P 和字幕分别记录请求代次，即使按 A → B → A 切换，第一次 A 的迟到响应也不能覆盖当前结果。
 3. `Media3Playback.bind()` 记录实际绑定的 `BoundEpisode(aid, cid)`。同一分 P 重载沿用播放器当前位置，切换分 P 则使用目标分 P 的续播位置。加载失败保留选集和重试目标。

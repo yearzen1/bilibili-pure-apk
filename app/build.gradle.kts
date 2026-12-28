@@ -11,8 +11,8 @@ android {
         applicationId = "com.bilibili.pure"
         minSdk = 24
         targetSdk = 34
-        versionCode = 10800
-        versionName = "1.8.0"
+        versionCode = 20000
+        versionName = "2.0.0"
         manifestPlaceholders["appLabel"] = "BiliPure"
     }
 

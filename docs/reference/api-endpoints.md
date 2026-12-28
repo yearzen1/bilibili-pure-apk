@@ -4,9 +4,11 @@
 
 ## 视频与搜索
 
+搜索选择「全部时长」时省略 `duration`。值 1–4 依次对应 10 分钟以内、10–30 分钟、30–60 分钟、60 分钟以上。翻页沿用筛选条件。本地建议和访客历史不调用搜索接口。
+
 | 用途 | 端点 | 鉴权/参数 | 状态 |
 | --- | --- | --- | --- |
-| 视频搜索 | `api/x/web-interface/search/type` | WBI 签名 + `buvid3` Cookie | ✅ |
+| 视频搜索 | `api/x/web-interface/search/type` | `search_type=video`、`keyword`、`page`、可选 `order` 和 `duration`，使用 `buvid3` Cookie | ✅ |
 | 视频详情 | `api/x/web-interface/view` | — | ✅ |
 | UP 主视频列表 | `api/x/space/wbi/arc/search` | WBI 签名 | ✅ |
 | 播放地址（MP4） | `api/x/player/playurl` | `fnval=1` | ✅ |
