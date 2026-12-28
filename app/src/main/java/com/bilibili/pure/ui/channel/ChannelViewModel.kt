@@ -61,7 +61,7 @@ class ChannelViewModel(
     val uiState: StateFlow<ChannelUiState> = _uiState.asStateFlow()
 
     fun load(mid: Long) {
-        if (mid == _uiState.value.mid) return
+        if (mid == _uiState.value.mid && _uiState.value.error == null) return
         searchRequests.cancel()
         seasonRequests.cancel()
         val isLoggedIn = sessions.uid != null
@@ -100,7 +100,7 @@ class ChannelViewModel(
                 .onFailure { e ->
                     Log.e("BiliPure", "ChannelVM: load failed", e)
                     if (mid != _uiState.value.mid) return@onFailure
-                    _uiState.value = _uiState.value.copy(error = e.message, isLoading = false, followStatusLoading = false)
+                    _uiState.value = _uiState.value.copy(error = e.message ?: "加载失败", isLoading = false, followStatusLoading = false)
                 }
         }
     }

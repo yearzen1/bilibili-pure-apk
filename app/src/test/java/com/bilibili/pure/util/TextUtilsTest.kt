@@ -59,6 +59,9 @@ class TextUtilsTest {
     fun formatDurationRawStringPadsSeconds() {
         assertEquals("59:09", formatDuration("59:9"))
         assertEquals("1:05", formatDuration("1:05"))
+        assertEquals("4:43:44", formatDuration("283:44"))
+        assertEquals("1:00:00", formatDuration("60:00"))
+        assertEquals("3:61", formatDuration("3:61"))
         assertEquals("abc", formatDuration("abc"))
     }
 

@@ -4,11 +4,10 @@ import android.widget.Toast
 import com.bilibili.pure.ui.common.LocalViewModels
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -22,20 +21,24 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.bilibili.pure.ui.common.LocalSettings
 import com.bilibili.pure.ui.common.LocalWifi
 import com.bilibili.pure.domain.model.DownloadInfo
 import com.bilibili.pure.ui.common.AppBarSearchActions
 import com.bilibili.pure.ui.common.AppBarSearchTitle
-import com.bilibili.pure.ui.common.DismissSelectionCard
+import com.bilibili.pure.ui.common.Cover
+import com.bilibili.pure.ui.common.EmptyPanel
+import com.bilibili.pure.ui.common.DismissSelectionClickable
 import com.bilibili.pure.ui.common.ScrollToTopFab
 import com.bilibili.pure.ui.common.rememberAppBarSearchState
-import com.bilibili.pure.util.fixPic
+import com.bilibili.pure.util.formatDuration
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -50,12 +53,18 @@ fun DownloadsScreen(
     val wifi = LocalWifi.current
     val context = LocalContext.current
     val searchState = rememberAppBarSearchState()
-    val listState = rememberLazyListState()
+    val listState = rememberLazyGridState()
     val displayItems = filterDownloadItems(items, searchState.query)
     var confirmResume by remember { mutableStateOf<DownloadInfo?>(null) }
     var confirmDelete by remember { mutableStateOf<DownloadInfo?>(null) }
     var confirmDeleteGroup by remember { mutableStateOf<DownloadGroup?>(null) }
     var confirmClearCompleted by remember { mutableStateOf(false) }
+    var manage by remember { mutableStateOf(false) }
+    val all = items.flatMap { it.entries }
+    val (completed, incomplete) = displayItems.partition { row ->
+        row.entries.all { it.status == DownloadInfo.STATUS_COMPLETED }
+    }
+    val active = all.filter { it.status == DownloadInfo.STATUS_DOWNLOADING || it.status == DownloadInfo.STATUS_PENDING }
     val expandedMap = remember { mutableStateMapOf<String, Boolean>() }
 
     LaunchedEffect(Unit) {
@@ -81,134 +90,94 @@ fun DownloadsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = {
-                    AppBarSearchTitle(
-                        state = searchState,
-                        normalTitle = "我的下载",
-                        placeholder = "搜索下载视频",
-                        onSearch = { /* 本地过滤实时生效，无需提交动作 */ }
-                    )
-                },
+                title = { AppBarSearchTitle(searchState, "下载管理", "搜索下载视频", onSearch = {}) },
                 navigationIcon = {
-                    IconButton(onClick = {
-                        if (searchState.isSearching) {
-                            searchState.exit()
-                        } else {
-                            onBack()
-                        }
-                    }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    if (searchState.isSearching) IconButton(onClick = searchState::exit) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "退出搜索")
                     }
                 },
                 actions = {
-                    if (items.any { item ->
-                        when (item) {
-                            is DownloadListItem.Single -> item.download.status == DownloadInfo.STATUS_COMPLETED
-                            is DownloadListItem.Group -> item.group.downloads.any { it.status == DownloadInfo.STATUS_COMPLETED }
-                        }
-                    }) {
-                        TextButton(onClick = { confirmClearCompleted = true }) {
-                            Text("清除已完成", style = MaterialTheme.typography.labelMedium)
+                    if (items.isNotEmpty()) AppBarSearchActions(searchState)
+                    if (!searchState.isSearching && items.isNotEmpty()) Box {
+                        TextButton(onClick = { manage = true }) { Text("管理") }
+                        DropdownMenu(expanded = manage, onDismissRequest = { manage = false }) {
+                            DropdownMenuItem(text = { Text("全部暂停") }, enabled = active.isNotEmpty(),
+                                onClick = {
+                                    manage = false
+                                    active.forEach(viewModel::pauseDownload)
+                                })
+                            DropdownMenuItem(text = { Text("清除已完成") },
+                                enabled = all.any { it.status == DownloadInfo.STATUS_COMPLETED },
+                                onClick = {
+                                    manage = false
+                                    confirmClearCompleted = true
+                                })
                         }
                     }
-                    AppBarSearchActions(searchState)
                 }
             )
         }
     ) { padding ->
-        when {
-            items.isEmpty() -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = "暂无下载",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "在视频详情页点击下载按钮开始下载",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            if (!searchState.isSearching) StorageSummary(all.sumOf { it.fileSize.coerceAtLeast(0) })
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                when {
+                    items.isEmpty() -> EmptyPanel(Icons.Outlined.FileDownload, "暂无下载",
+                        "在视频详情页选择下载，就能离线观看", "去搜索", onBack)
+                    displayItems.isEmpty() -> EmptyPanel(Icons.Outlined.FileDownload, "没有匹配的下载",
+                        "试试其他视频标题或分集名称", "退出搜索", searchState::exit)
+                    else -> {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(352.dp),
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(24.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            listOf(incomplete, completed).forEachIndexed { index, rows ->
+                                if (rows.isEmpty()) return@forEachIndexed
+                                item(key = "section_$index", span = { GridItemSpan(maxLineSpan) }) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text((if (index == 0) "下载中" else "已完成") + "  " + rows.size,
+                                            style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                        if (index == 0 && active.isNotEmpty() && !searchState.isSearching) {
+                                            TextButton(onClick = { active.forEach(viewModel::pauseDownload) }) { Text("全部暂停") }
+                                        }
+                                    }
+                                }
+                                items(rows, key = { it.key }) { row ->
+                                    val group = (row as? DownloadListItem.Group)?.group
+                                    val expanded = group != null && expandedMap[group.bvid] == true
+                                    Column {
+                                        if (group != null) {
+                                            GroupHeader(group, expanded,
+                                                onToggle = { expandedMap[group.bvid] = !expanded },
+                                                onDelete = { confirmDeleteGroup = group })
+                                        }
+                                        if (group == null || expanded) {
+                                            row.entries.forEach { video ->
+                                                key(video.id) {
+                                                    DownloadItem(
+                                                        video, grouped = group != null,
+                                                        onPlay = { onPlay(video.bvid, video.cid) },
+                                                        onDetail = { onDetail(video.bvid) },
+                                                        onDelete = { confirmDelete = video },
+                                                        onPause = { viewModel.pauseDownload(video) },
+                                                        onResume = { requestResume(video) }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        ScrollToTopFab(listState)
                     }
                 }
             }
-            displayItems.isEmpty() -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "未找到匹配的下载",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            else -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding)
-                ) {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(
-                            displayItems,
-                    key = {
-                        when (it) {
-                            is DownloadListItem.Single -> it.download.id
-                            is DownloadListItem.Group -> "group_${it.group.bvid}"
-                        }
-                    }
-                ) { item ->
-                    when (item) {
-                        is DownloadListItem.Single -> {
-                            DownloadItem(
-                                download = item.download,
-                                onPlay = { onPlay(item.download.bvid, item.download.cid) },
-                                onDetail = { onDetail(item.download.bvid) },
-                                onDelete = { confirmDelete = item.download },
-                                onPause = { viewModel.pauseDownload(item.download) },
-                                onResume = { requestResume(item.download) }
-                            )
-                        }
-                        is DownloadListItem.Group -> {
-                            val isExpanded = expandedMap[item.group.bvid] ?: false
-                            DownloadGroupCard(
-                                group = item.group,
-                                isExpanded = isExpanded,
-                                onToggleExpand = {
-                                    expandedMap[item.group.bvid] = !isExpanded
-                                },
-                                onPlay = { bvid, cid -> onPlay(bvid, cid) },
-                                onDetail = { onDetail(item.group.bvid) },
-                                onDelete = { confirmDelete = it },
-                                onDeleteGroup = { confirmDeleteGroup = item.group },
-                                onPause = { viewModel.pauseDownload(it) },
-                                onResume = { requestResume(it) }
-                            )
-                        }
-                    }
-                }
-            }
-
-            ScrollToTopFab(listState = listState)
         }
-    }
-    }
     }
 
     confirmResume?.let { dl ->
@@ -296,342 +265,133 @@ fun DownloadsScreen(
     }
 }
 
-@Composable
-private fun DownloadGroupCard(
-    group: DownloadGroup,
-    isExpanded: Boolean,
-    onToggleExpand: () -> Unit,
-    onPlay: (bvid: String, cid: Long) -> Unit,
-    onDetail: () -> Unit,
-    onDelete: (DownloadInfo) -> Unit,
-    onDeleteGroup: () -> Unit,
-    onPause: (DownloadInfo) -> Unit,
-    onResume: (DownloadInfo) -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-    ) {
-        Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onToggleExpand() }
-                    .padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AsyncImage(
-                    model = fixPic(group.cover),
-                    contentDescription = group.title,
-                    modifier = Modifier.size(72.dp),
-                    contentScale = ContentScale.Crop
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = group.title,
-                        style = MaterialTheme.typography.bodyLarge,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "共 ${group.downloads.size} 个分P · ${group.downloads.first().qualityDesc}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                IconButton(onClick = onToggleExpand) {
-                    Icon(
-                        if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                        contentDescription = if (isExpanded) "收起" else "展开",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(onClick = onDeleteGroup) {
-                    Icon(
-                        Icons.Default.Delete,
-                        contentDescription = "删除全部",
-                        tint = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
+private val DownloadListItem.entries: List<DownloadInfo>
+    get() = when (this) {
+        is DownloadListItem.Single -> listOf(download)
+        is DownloadListItem.Group -> group.downloads
+    }
 
-            if (isExpanded) {
-                HorizontalDivider()
-                group.downloads.forEach { download ->
-                    DownloadSubItem(
-                        download = download,
-                        onPlay = { onPlay(download.bvid, download.cid) },
-                        onDetail = onDetail,
-                        onDelete = { onDelete(download) },
-                        onPause = { onPause(download) },
-                        onResume = { onResume(download) }
-                    )
-                    HorizontalDivider()
-                }
+private val DownloadListItem.key: String
+    get() = when (this) {
+        is DownloadListItem.Single -> download.id
+        is DownloadListItem.Group -> "group_${group.bvid}"
+    }
+
+@Composable
+private fun StorageSummary(downloaded: Long) {
+    val context = LocalContext.current
+    // 与下载目录在同一存储卷。空间不足或存储不可用时仍显示已记录的下载量。
+    val free by produceState<Long?>(null, context, downloaded / (32L * 1024 * 1024)) {
+        value = withContext(Dispatchers.IO) {
+            context.getExternalFilesDir(null)?.usableSpace
+        }
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("下载已用 " + formatFileSize(downloaded), style = MaterialTheme.typography.labelLarge)
+                free?.let { Text("可用 " + formatFileSize(it), style = MaterialTheme.typography.labelLarge) }
+            }
+            free?.let {
+                val fraction = downloaded.toFloat() / (downloaded + it).coerceAtLeast(1)
+                LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().height(8.dp),
+                    trackColor = MaterialTheme.colorScheme.outlineVariant)
             }
         }
     }
 }
 
 @Composable
-private fun DownloadSubItem(
-    download: DownloadInfo,
-    onPlay: () -> Unit,
-    onDetail: () -> Unit,
-    onDelete: () -> Unit,
-    onPause: () -> Unit,
-    onResume: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onDetail() }
-            .padding(12.dp, 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "P${download.page}  ${download.part}",
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = download.qualityDesc,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-
-            if ((download.status == DownloadInfo.STATUS_DOWNLOADING || download.status == DownloadInfo.STATUS_PAUSED) && download.totalSize > 0) {
-                Text(
-                    text = "${formatFileSize(download.fileSize)} / ${formatFileSize(download.totalSize)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (download.status == DownloadInfo.STATUS_DOWNLOADING && download.speed > 0) {
-                    val remaining = remainingText(download)
-                    Text(
-                        text = if (remaining != null) {
-                            "${formatSpeed(download.speed)} · $remaining"
-                        } else {
-                            formatSpeed(download.speed)
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            } else if (download.status == DownloadInfo.STATUS_COMPLETED) {
-                Text(
-                    text = formatFileSize(download.fileSize),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                Text(
-                    text = if (download.totalSize > 0) formatFileSize(download.totalSize) else "未知大小",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            if ((download.status == DownloadInfo.STATUS_DOWNLOADING || download.status == DownloadInfo.STATUS_PAUSED) && download.totalSize > 0) {
-                Spacer(modifier = Modifier.height(6.dp))
-                LinearProgressIndicator(
-                    progress = { (download.fileSize.toFloat() / download.totalSize).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
-            if (download.status == DownloadInfo.STATUS_FAILED) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "下载失败，点击重试",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
+private fun GroupHeader(group: DownloadGroup, expanded: Boolean, onToggle: () -> Unit, onDelete: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onToggle), verticalAlignment = Alignment.CenterVertically) {
+        val done = group.downloads.count { it.status == DownloadInfo.STATUS_COMPLETED }
+        Cover(group.cover, "${group.downloads.size} 集", Modifier.fillMaxWidth(.29f))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(group.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text("已完成 $done / ${group.downloads.size}", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            when (download.status) {
-                DownloadInfo.STATUS_COMPLETED -> {
-                    IconButton(onClick = onPlay) {
-                        Icon(
-                            Icons.Default.PlayArrow,
-                            contentDescription = "播放",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-                DownloadInfo.STATUS_DOWNLOADING -> {
-                    IconButton(onClick = onPause) {
-                        Icon(
-                            Icons.Default.Pause,
-                            contentDescription = "暂停",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-                DownloadInfo.STATUS_PAUSED, DownloadInfo.STATUS_FAILED -> {
-                    IconButton(onClick = onResume) {
-                        Icon(
-                            Icons.Default.Refresh,
-                            contentDescription = "继续",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            }
-
-            IconButton(onClick = onDelete) {
-                Icon(
-                    Icons.Default.Delete,
-                    contentDescription = "删除",
-                    tint = MaterialTheme.colorScheme.error
-                )
-            }
+        IconButton(onClick = onToggle) {
+            Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                if (expanded) "收起" else "展开")
         }
+        IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, "删除全部", tint = MaterialTheme.colorScheme.error) }
     }
 }
 
 @Composable
 private fun DownloadItem(
     download: DownloadInfo,
+    grouped: Boolean,
     onPlay: () -> Unit,
     onDetail: () -> Unit,
     onDelete: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit
 ) {
-    DismissSelectionCard(
-        modifier = Modifier.fillMaxWidth(),
-        onClick = onDetail,
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AsyncImage(
-                    model = fixPic(download.cover),
-                    contentDescription = download.title,
-                    modifier = Modifier.size(80.dp),
-                    contentScale = ContentScale.Crop
-                )
-
-                Spacer(modifier = Modifier.width(12.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
-                    SelectionContainer {
-                        Text(
-                            text = download.title,
-                            style = MaterialTheme.typography.bodyLarge,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = download.qualityDesc,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    if ((download.status == DownloadInfo.STATUS_DOWNLOADING || download.status == DownloadInfo.STATUS_PAUSED) && download.totalSize > 0) {
-                        Text(
-                            text = "${formatFileSize(download.fileSize)} / ${formatFileSize(download.totalSize)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (download.status == DownloadInfo.STATUS_DOWNLOADING && download.speed > 0) {
-                            val remaining = remainingText(download)
-                            Text(
-                                text = if (remaining != null) {
-                                    "${formatSpeed(download.speed)} · $remaining"
-                                } else {
-                                    formatSpeed(download.speed)
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    } else if (download.status == DownloadInfo.STATUS_COMPLETED) {
-                        Text(
-                            text = formatFileSize(download.fileSize),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        Text(
-                            text = if (download.totalSize > 0) formatFileSize(download.totalSize) else "未知大小",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+    val done = download.status == DownloadInfo.STATUS_COMPLETED
+    val downloading = download.status == DownloadInfo.STATUS_DOWNLOADING
+    val pending = download.status == DownloadInfo.STATUS_PENDING
+    val failed = download.status == DownloadInfo.STATUS_FAILED
+    val progress = (download.fileSize.toFloat() / download.totalSize.coerceAtLeast(1)).coerceIn(0f, 1f)
+    var actions by remember { mutableStateOf(false) }
+    DismissSelectionClickable(Modifier.fillMaxWidth(), onClick = if (done) onPlay else onDetail) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!grouped) {
+                Cover(download.cover, if (download.durationSec > 0) formatDuration(download.durationSec) else "",
+                    Modifier.fillMaxWidth(.35f))
+                Spacer(Modifier.width(12.dp))
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                SelectionContainer {
+                    Text(if (grouped) "P${download.page}  ${download.part}" else download.title,
+                        style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    when (download.status) {
-                        DownloadInfo.STATUS_COMPLETED -> {
-                            IconButton(onClick = onPlay) {
-                                Icon(
-                                    Icons.Default.PlayArrow,
-                                    contentDescription = "播放",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                        DownloadInfo.STATUS_DOWNLOADING -> {
-                            IconButton(onClick = onPause) {
-                                Icon(
-                                    Icons.Default.Pause,
-                                    contentDescription = "暂停",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                        DownloadInfo.STATUS_PAUSED, DownloadInfo.STATUS_FAILED -> {
-                            IconButton(onClick = onResume) {
-                                Icon(
-                                    Icons.Default.Refresh,
-                                    contentDescription = "继续",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
+                val size = if (done || download.totalSize <= 0) formatFileSize(download.fileSize)
+                    else formatFileSize(download.fileSize) + " / " + formatFileSize(download.totalSize)
+                Text(listOf(download.qualityDesc, size).filter { it.isNotBlank() }.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!done) {
+                    if (download.totalSize > 0) {
+                        LinearProgressIndicator(progress = { progress },
+                            modifier = Modifier.fillMaxWidth().height(6.dp),
+                            trackColor = MaterialTheme.colorScheme.outlineVariant)
                     }
-
-                    IconButton(onClick = onDelete) {
-                        Icon(
-                            Icons.Default.Delete,
-                            contentDescription = "删除",
-                            tint = MaterialTheme.colorScheme.error
-                        )
+                    val info = when {
+                        failed -> "下载失败，点击重试"
+                        pending -> "等待下载"
+                        !downloading -> "已暂停"
+                        download.speed > 0 -> listOfNotNull(formatSpeed(download.speed), remainingText(download)).joinToString(" · ")
+                        else -> "下载中"
                     }
+                    val percent = if (download.totalSize > 0) "${(progress * 100).toInt()}% · " else ""
+                    Text(percent + info, style = MaterialTheme.typography.bodySmall,
+                        color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-
-            if ((download.status == DownloadInfo.STATUS_DOWNLOADING || download.status == DownloadInfo.STATUS_PAUSED) && download.totalSize > 0) {
-                Spacer(modifier = Modifier.height(8.dp))
-                LinearProgressIndicator(
-                    progress = { (download.fileSize.toFloat() / download.totalSize).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
-            if (download.status == DownloadInfo.STATUS_FAILED) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "下载失败，点击重试",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
+            Column {
+                if (!done) {
+                    IconButton(onClick = if (downloading || pending) onPause else onResume) {
+                        when {
+                            downloading || pending -> Icon(Icons.Default.Pause, "暂停")
+                            failed -> Icon(Icons.Default.Refresh, "重试")
+                            else -> Icon(Icons.Default.PlayArrow, "继续")
+                        }
+                    }
+                }
+                Box {
+                    IconButton(onClick = { actions = true }) { Icon(Icons.Outlined.MoreVert, "更多操作") }
+                    DropdownMenu(expanded = actions, onDismissRequest = { actions = false }) {
+                        if (done) DropdownMenuItem(text = { Text("播放") }, onClick = { actions = false; onPlay() })
+                        DropdownMenuItem(text = { Text("查看详情") }, onClick = { actions = false; onDetail() })
+                        DropdownMenuItem(text = { Text("删除", color = MaterialTheme.colorScheme.error) },
+                            onClick = { actions = false; onDelete() })
+                    }
+                }
             }
         }
     }

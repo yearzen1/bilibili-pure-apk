@@ -5,6 +5,8 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 enum class PlayerPanelType {
+    SETTINGS,
+    PAGES,
     QUALITY,
     SPEED,
     SUBTITLE,

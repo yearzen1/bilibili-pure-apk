@@ -4,12 +4,9 @@ import com.bilibili.pure.ui.common.LocalViewModels
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -35,18 +32,15 @@ import coil.compose.AsyncImage
 import com.bilibili.pure.domain.model.SeasonArchiveItem
 import com.bilibili.pure.domain.model.SeasonSummary
 import com.bilibili.pure.domain.model.SpaceAccInfo
-import com.bilibili.pure.domain.model.UserVideoItem
+import com.bilibili.pure.domain.model.UserCardData
 import com.bilibili.pure.ui.common.ScrollToTopFab
 import com.bilibili.pure.ui.detail.FollowAction
 import com.bilibili.pure.ui.detail.followActionForClick
 import com.bilibili.pure.ui.detail.followButtonLabel
-import com.bilibili.pure.ui.common.VideoCard
-import com.bilibili.pure.ui.common.VideoCardSpec
 import com.bilibili.pure.util.fixPic
 import com.bilibili.pure.util.formatCount
 import com.bilibili.pure.util.formatDuration
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -91,7 +85,7 @@ fun ChannelScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            CenterAlignedTopAppBar(
                 navigationIcon = {
                     IconButton(onClick = {
                         when {
@@ -148,7 +142,7 @@ fun ChannelScreen(
                     } else if (uiState.viewMode == ChannelViewMode.SEARCH) {
                         Text("搜索结果")
                     } else {
-                        Text("UP主视频")
+                        Text("UP 主主页")
                     }
                 },
                 actions = {
@@ -161,7 +155,13 @@ fun ChannelScreen(
             )
         }
     ) { padding ->
-        val listState = rememberLazyListState()
+        val listState = rememberLazyGridState()
+        val mode = uiState.viewMode to uiState.searchKeyword
+        var previousMode by remember { mutableStateOf(mode) }
+        LaunchedEffect(mode) {
+            if (previousMode != mode) listState.scrollToItem(0)
+            previousMode = mode
+        }
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
             ChannelBody(
                 uiState = uiState,
@@ -176,6 +176,7 @@ fun ChannelScreen(
                     }
                 },
                 listState = listState,
+                retry = { viewModel.load(mid) },
                 modifier = Modifier.fillMaxSize()
             )
             ScrollToTopFab(listState = listState)
@@ -213,7 +214,8 @@ internal fun ChannelBody(
     onSwitchMode: (ChannelViewMode) -> Unit,
     onLoadMore: () -> Unit,
     onToggleFollow: () -> Unit,
-    listState: LazyListState,
+    listState: LazyGridState,
+    retry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val nearBottom by remember {
@@ -238,16 +240,20 @@ internal fun ChannelBody(
     val seasonsSelected = uiState.viewMode == ChannelViewMode.SEASONS ||
             uiState.viewMode == ChannelViewMode.SEASON_DETAIL
 
-    LazyColumn(
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(346.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
         state = listState,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (uiState.spaceAccInfo != null) {
-            item(key = "up_info") {
+            item(key = "up_info", span = { GridItemSpan(maxLineSpan) }) {
                 UpInfoCard(
-                    spaceAccInfo = uiState.spaceAccInfo!!,
+                    spaceAccInfo = uiState.spaceAccInfo,
+                    cover = uiState.videos.firstOrNull()?.pic,
+                    card = uiState.userCard,
                     isLoggedIn = uiState.isLoggedIn,
                     isFollowed = uiState.isFollowed,
                     isTogglingFollow = uiState.isTogglingFollow,
@@ -257,37 +263,33 @@ internal fun ChannelBody(
             }
         }
 
-        item(key = "mode_tabs") {
-            if (uiState.viewMode == ChannelViewMode.VIDEOS || uiState.viewMode == ChannelViewMode.SEASONS) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = !seasonsSelected,
-                        onClick = { onSwitchMode(ChannelViewMode.VIDEOS) },
-                        label = { Text("视频") }
-                    )
-                    FilterChip(
-                        selected = seasonsSelected,
-                        onClick = { onSwitchMode(ChannelViewMode.SEASONS) },
-                        label = { Text("合集") }
-                    )
+        if (uiState.viewMode == ChannelViewMode.VIDEOS || uiState.viewMode == ChannelViewMode.SEASONS) {
+            item(key = "mode_tabs", span = { GridItemSpan(maxLineSpan) }) {
+                ScrollableTabRow(selectedTabIndex = if (seasonsSelected) 1 else 0, edgePadding = 0.dp,
+                    containerColor = MaterialTheme.colorScheme.surface) {
+                    Tab(!seasonsSelected, onClick = { onSwitchMode(ChannelViewMode.VIDEOS) }, text = { Text("投稿") })
+                    Tab(seasonsSelected, onClick = { onSwitchMode(ChannelViewMode.SEASONS) }, text = { Text("合集") })
                 }
             }
         }
 
         when (uiState.viewMode) {
             ChannelViewMode.VIDEOS -> {
-                if (uiState.videos.isNotEmpty()) {
-                    item(key = "vheader") {
-                        Text(
-                            text = "共 ${uiState.videos.size} 个视频",
-                            style = MaterialTheme.typography.titleMedium
-                        )
+                if (uiState.videos.isEmpty()) {
+                    item(key = "video_status", span = { GridItemSpan(maxLineSpan) }) {
+                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                            when {
+                                uiState.isLoading -> CircularProgressIndicator()
+                                uiState.error != null -> TextButton(onClick = retry) { Text("加载失败，点击重试") }
+                                else -> Text("暂无投稿", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                 }
                 items(uiState.videos, key = { it.bvid }) { video ->
                     ChannelVideoCard(video = video, onClick = { onVideoClick(video.bvid) })
                 }
-                item(key = "vbottom") {
+                item(key = "vbottom", span = { GridItemSpan(maxLineSpan) }) {
                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         when {
                             uiState.loadingMore -> CircularProgressIndicator(Modifier.size(24.dp))
@@ -306,21 +308,21 @@ internal fun ChannelBody(
 
             ChannelViewMode.SEASONS -> {
                 if (uiState.isLoadingSeasons) {
-                    item(key = "sloading") {
+                    item(key = "sloading", span = { GridItemSpan(maxLineSpan) }) {
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(Modifier.size(24.dp))
                         }
                     }
                 } else if (uiState.seasonError != null) {
-                    item(key = "serror") {
+                    item(key = "serror", span = { GridItemSpan(maxLineSpan) }) {
                         Text("合集加载失败：${uiState.seasonError}")
                     }
                 } else if (uiState.seasons.isEmpty()) {
-                    item(key = "sempty") {
+                    item(key = "sempty", span = { GridItemSpan(maxLineSpan) }) {
                         Text("该UP主暂无合集", style = MaterialTheme.typography.bodyLarge)
                     }
                 } else {
-                    item(key = "sheader") {
+                    item(key = "sheader", span = { GridItemSpan(maxLineSpan) }) {
                         Text(
                             text = "共 ${uiState.seasons.size} 个合集",
                             style = MaterialTheme.typography.titleMedium
@@ -338,21 +340,21 @@ internal fun ChannelBody(
 
             ChannelViewMode.SEASON_DETAIL -> {
                 if (uiState.isLoadingSeason) {
-                    item(key = "sdloading") {
+                    item(key = "sdloading", span = { GridItemSpan(maxLineSpan) }) {
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(Modifier.size(24.dp))
                         }
                     }
                 } else if (uiState.seasonError != null) {
-                    item(key = "sderror") {
+                    item(key = "sderror", span = { GridItemSpan(maxLineSpan) }) {
                         Text("加载失败：${uiState.seasonError}")
                     }
                 } else if (uiState.seasonVideos.isEmpty()) {
-                    item(key = "sdempty") {
+                    item(key = "sdempty", span = { GridItemSpan(maxLineSpan) }) {
                         Text("该合集暂无视频", style = MaterialTheme.typography.bodyLarge)
                     }
                 } else {
-                    item(key = "sdheader") {
+                    item(key = "sdheader", span = { GridItemSpan(maxLineSpan) }) {
                         Text(
                             text = "共 ${uiState.seasonMeta?.total ?: uiState.seasonVideos.size} 个视频",
                             style = MaterialTheme.typography.titleMedium
@@ -366,14 +368,14 @@ internal fun ChannelBody(
 
             ChannelViewMode.SEARCH -> {
                 if (uiState.searching) {
-                    item(key = "schloading") {
+                    item(key = "schloading", span = { GridItemSpan(maxLineSpan) }) {
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(Modifier.size(24.dp))
                         }
                     }
                 } else {
                     if (uiState.searchSeasons.isNotEmpty()) {
-                        item(key = "sch_s_header") {
+                        item(key = "sch_s_header", span = { GridItemSpan(maxLineSpan) }) {
                             Text(
                                 text = "合集 (${uiState.searchSeasons.size})",
                                 style = MaterialTheme.typography.titleMedium
@@ -388,7 +390,7 @@ internal fun ChannelBody(
                         }
                     }
                     if (uiState.searchVideos.isNotEmpty()) {
-                        item(key = "sch_v_header") {
+                        item(key = "sch_v_header", span = { GridItemSpan(maxLineSpan) }) {
                             Text(
                                 text = "视频 (${uiState.searchVideos.size})",
                                 style = MaterialTheme.typography.titleMedium
@@ -399,8 +401,8 @@ internal fun ChannelBody(
                         }
                     }
                     if (uiState.searchSeasons.isEmpty() && uiState.searchVideos.isEmpty()) {
-                        item(key = "schempty") {
-                            Text("未找到相关内容", style = MaterialTheme.typography.bodyLarge)
+                        item(key = "schempty", span = { GridItemSpan(maxLineSpan) }) {
+                            Text(uiState.seasonError ?: "未找到相关内容", style = MaterialTheme.typography.bodyLarge)
                         }
                     }
                 }
@@ -412,30 +414,37 @@ internal fun ChannelBody(
 @Composable
 internal fun UpInfoCard(
     spaceAccInfo: SpaceAccInfo,
+    cover: String?,
+    card: UserCardData?,
     isLoggedIn: Boolean = false,
     isFollowed: Boolean = false,
     isTogglingFollow: Boolean = false,
     followStatusLoading: Boolean = false,
     onToggleFollow: () -> Unit = {}
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxWidth()) {
+        if (!cover.isNullOrBlank()) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                AsyncImage(fixPic(cover), null, Modifier.fillMaxWidth()
+                    .height((maxWidth / 2.85f).coerceAtMost(172.dp)).clip(MaterialTheme.shapes.medium),
+                    contentScale = ContentScale.Crop)
+            }
+        }
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (spaceAccInfo.face.isNotBlank()) {
                 AsyncImage(
                     model = fixPic(spaceAccInfo.face),
                     contentDescription = spaceAccInfo.name,
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(68.dp).clip(CircleShape),
                     contentScale = ContentScale.Crop
                 )
             } else {
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(68.dp)
                         .background(
                             MaterialTheme.colorScheme.surfaceVariant,
                             CircleShape
@@ -473,8 +482,9 @@ internal fun UpInfoCard(
             }
             if (isLoggedIn) {
                 Spacer(modifier = Modifier.width(8.dp))
-                OutlinedButton(
+                Button(
                     onClick = onToggleFollow,
+                    colors = if (isFollowed) ButtonDefaults.filledTonalButtonColors() else ButtonDefaults.buttonColors(),
                     enabled = !isTogglingFollow && !followStatusLoading,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                 ) {
@@ -492,67 +502,25 @@ internal fun UpInfoCard(
                 }
             }
         }
+        if (card != null) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("${formatCount(card.archive_count.toLong())}  视频", style = MaterialTheme.typography.titleSmall)
+                VerticalDivider(Modifier.height(16.dp))
+                Text("${formatCount(card.follower.toLong())}  粉丝", style = MaterialTheme.typography.titleSmall)
+            }
+        }
     }
 }
 
 @Composable
 internal fun SeasonCard(season: SeasonSummary, onClick: () -> Unit) {
     val meta = season.meta
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-    ) {
-        Row(modifier = Modifier.padding(8.dp)) {
-            AsyncImage(
-                model = fixPic(meta?.cover ?: ""),
-                contentDescription = meta?.name,
-                modifier = Modifier
-                    .width(120.dp)
-                    .height(68.dp),
-                contentScale = ContentScale.Crop
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = meta?.name ?: "合集",
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "共 ${meta?.total ?: 0} 个视频",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
+    ChannelRow(meta?.cover.orEmpty(), meta?.name ?: "合集", meta?.let { "${it.total} 个视频" }.orEmpty(),
+        null, 0, onClick)
 }
-
-private val SeasonVideoSpec = VideoCardSpec(
-    author = false,
-    compact = true,
-    coverWidth = 120.dp,
-    coverHeight = 68.dp,
-    contentSpacing = 8.dp
-)
 
 @Composable
 internal fun SeasonVideoRow(item: SeasonArchiveItem, onClick: () -> Unit) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-    ) {
-        VideoCard(
-            spec = SeasonVideoSpec,
-            coverUrl = item.pic,
-            title = item.title,
-            playCount = item.stat?.view ?: 0,
-            durationText = formatDuration(item.duration),
-            pubdate = item.pubdate
-        )
-    }
+    ChannelRow(item.pic, item.title, formatDuration(item.duration), item.stat?.view, item.pubdate, onClick)
 }

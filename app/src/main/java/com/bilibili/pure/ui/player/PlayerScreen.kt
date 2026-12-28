@@ -1,5 +1,11 @@
 package com.bilibili.pure.ui.player
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.media3.ui.DefaultTimeBar
+import com.bilibili.pure.domain.model.VideoInfo
+import com.bilibili.pure.domain.model.VideoPage
 import android.app.Activity
 import android.content.Context
 import android.content.pm.ActivityInfo
@@ -25,6 +31,10 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BatteryStd
 import androidx.compose.material.icons.filled.BrightnessHigh
@@ -72,12 +82,14 @@ fun PlayerScreen(
     vm: PlayerViewModel = viewModel(factory = LocalViewModels.current),
     startCid: Long? = null,
     source: PlaybackSource = PlaybackSource.ONLINE,
-    mobilePlaybackApproved: Boolean = false
+    mobilePlaybackApproved: Boolean = false,
+    detail: VideoInfo? = null,
+    onEntryCancelled: () -> Unit = onBack,
+    inlineLayout: (@Composable (VideoPage?, (VideoPage) -> Unit, @Composable () -> Unit) -> Unit)? = null
 ) {
-    val uiState by vm.uiState.collectAsState()
-    val danmakuSegments by vm.danmakuSegments.collectAsState()
     val context = LocalContext.current
-    var isFullscreen by remember { mutableStateOf(true) }
+    var isFullscreen by remember { mutableStateOf(inlineLayout == null) }
+    BackHandler(enabled = isFullscreen && inlineLayout != null) { isFullscreen = false }
     val settings = LocalSettings.current
     val wifi = LocalWifi.current
     val access = remember(vm, bvid, startCid, source, mobilePlaybackApproved, wifi, settings) {
@@ -87,20 +99,23 @@ fun PlayerScreen(
         )
     }
     var started by remember(access) { mutableStateOf(false) }
+    // 同一详情页的 ViewModel 可能仍有上一次播放结果，授权前不绑定旧地址或字幕。
+    val uiState = if (started) vm.uiState.collectAsState().value else PlayerUiState()
+    val danmakuSegments = if (started) vm.danmakuSegments.collectAsState().value else emptyMap()
     val media = rememberMedia3Playback(vm, mediaClient, uiState, access)
     val player = media.player
     val thumbnails = remember(mediaClient) { ThumbnailLoader(ThumbnailSheetSource(mediaClient)) }
 
     LaunchedEffect(access) {
         access.request {
+            vm.load(bvid, startCid, source, detail)
             started = true
-            vm.load(bvid, startCid, source)
         }
     }
 
     fun cancelMobilePlayback() {
         access.cancel()
-        if (!started) onBack()
+        if (!started) onEntryCancelled()
     }
 
     fun togglePlayback() {
@@ -147,7 +162,7 @@ fun PlayerScreen(
             if (isFullscreen) {
                 val activity = context as? Activity
                 if (activity != null) {
-                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
                         activity.window.insetsController?.show(android.view.WindowInsets.Type.systemBars())
                     } else {
@@ -186,7 +201,7 @@ fun PlayerScreen(
                 @Suppress("DEPRECATION")
                 activity.window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
             }
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
@@ -200,33 +215,44 @@ fun PlayerScreen(
         if (BuildConfig.DEBUG) Log.d("BiliPure", "Player: keepScreenOn=$keepScreenOn")
     }
 
-    if (isFullscreen) {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            PlayerContent(
-                uiState = uiState,
-                player = player,
-                speedCtl = media.speed,
-                thumbnails = thumbnails,
-                onFullscreenToggle = { toggleFullscreen() },
-                onQualitySelected = { quality -> access.request { vm.selectQuality(quality) } },
-                onSubtitleSelected = { selectSubtitle(it) },
-                onSubtitlePositionChanged = { x, y -> vm.updateSubtitlePosition(x, y) },
-                isFullscreen = true,
-                onBack = onBack,
-                onTogglePlayback = { togglePlayback() },
-                onRetry = { retry() },
-                isWifi = access.isWifi,
-                networkBlocked = access.blocked,
-                keepScreenOn = keepScreenOn,
-                isPlaying = media.playing,
-                hasAudioTracks = media.hasAudioTracks,
-                danmakuSegments = danmakuSegments,
-                onDanmakuSegmentRequested = { vm.requestDanmakuSegment(it) }
-            )
+    fun selectPage(page: VideoPage) {
+        if (page.cid != uiState.currentPage?.cid && page in uiState.pages) {
+            access.request {
+                media.reportBoundPosition()
+                vm.selectPage(page)
+            }
         }
+    }
+
+    // 全屏和详情共用会话，横竖屏切换时只替换承载播放器的视图。
+    val content: @Composable () -> Unit = {
+        PlayerContent(
+            uiState = uiState,
+            player = player,
+            speedCtl = media.speed,
+            thumbnails = thumbnails,
+            onFullscreenToggle = { toggleFullscreen() },
+            onQualitySelected = { quality -> access.request { vm.selectQuality(quality) } },
+            onSubtitleSelected = { selectSubtitle(it) },
+            onSubtitlePositionChanged = { x, y -> vm.updateSubtitlePosition(x, y) },
+            isFullscreen = isFullscreen,
+            onPageSelected = ::selectPage,
+            onBack = { if (isFullscreen && inlineLayout != null) toggleFullscreen() else onBack() },
+            onTogglePlayback = { togglePlayback() },
+            onRetry = { retry() },
+            isWifi = access.isWifi,
+            networkBlocked = access.blocked,
+            keepScreenOn = keepScreenOn,
+            isPlaying = media.playing,
+            hasAudioTracks = media.hasAudioTracks,
+            danmakuSegments = danmakuSegments,
+            onDanmakuSegmentRequested = { vm.requestDanmakuSegment(it) }
+        )
+    }
+    if (isFullscreen) {
+        content()
+    } else if (inlineLayout != null) {
+        inlineLayout(uiState.currentPage, ::selectPage, content)
     } else {
         Scaffold(
             topBar = {
@@ -262,27 +288,7 @@ fun PlayerScreen(
                         .weight(1f),
                     contentAlignment = Alignment.Center
                 ) {
-                    PlayerContent(
-                        uiState = uiState,
-                        player = player,
-                        speedCtl = media.speed,
-                        thumbnails = thumbnails,
-                        onFullscreenToggle = { toggleFullscreen() },
-                        onQualitySelected = { quality -> access.request { vm.selectQuality(quality) } },
-                        onSubtitleSelected = { selectSubtitle(it) },
-                        onSubtitlePositionChanged = { x, y -> vm.updateSubtitlePosition(x, y) },
-                        isFullscreen = false,
-                        onBack = onBack,
-                        onTogglePlayback = { togglePlayback() },
-                        onRetry = { retry() },
-                        isWifi = access.isWifi,
-                        networkBlocked = access.blocked,
-                        keepScreenOn = keepScreenOn,
-                        isPlaying = media.playing,
-                        hasAudioTracks = media.hasAudioTracks,
-                        danmakuSegments = danmakuSegments,
-                        onDanmakuSegmentRequested = { vm.requestDanmakuSegment(it) }
-                    )
+                    content()
                 }
 
                 if (uiState.pages.size > 1) {
@@ -297,12 +303,7 @@ fun PlayerScreen(
                             val selected = page.cid == uiState.currentPage?.cid
                             FilterChip(
                                 selected = selected,
-                                onClick = {
-                                    if (!selected) access.request {
-                                        media.reportBoundPosition()
-                                        vm.selectPage(page)
-                                    }
-                                },
+                                onClick = { selectPage(page) },
                                 label = {
                                     Text(
                                         if (page.part.isNotEmpty()) page.part
@@ -344,6 +345,7 @@ private fun PlayerContent(
     speedCtl: SpeedController,
     thumbnails: ThumbnailLoader,
     onFullscreenToggle: () -> Unit,
+    onPageSelected: (VideoPage) -> Unit,
     onQualitySelected: (QualityOption) -> Unit,
     onSubtitleSelected: (SubtitleTrack?) -> Unit,
     onSubtitlePositionChanged: (Float, Float) -> Unit,
@@ -389,7 +391,7 @@ private fun PlayerContent(
                 if (enabled && !settings.danmakuHintShown) {
                     android.widget.Toast.makeText(
                         context,
-                        "弹幕已开启，长按「弹」可调整显示",
+                        "弹幕已开启，长按「弹幕」可调整显示",
                         android.widget.Toast.LENGTH_SHORT
                     ).show()
                     settings.danmakuHintShown = true
@@ -404,6 +406,8 @@ private fun PlayerContent(
         )
     }
     var showBackButton by remember { mutableStateOf(true) }
+    var locked by remember(isFullscreen, uiState.error) { mutableStateOf(false) }
+    BackHandler(enabled = locked) { locked = false }
     var showSpeedToast by remember { mutableStateOf(false) }
     var showBrightnessOverlay by remember { mutableStateOf(false) }
     var showVolumeOverlay by remember { mutableStateOf(false) }
@@ -421,6 +425,7 @@ private fun PlayerContent(
     var timeBarLeftPx by remember { mutableIntStateOf(0) }
     var timeBarWidthPx by remember { mutableIntStateOf(0) }
     var containerWidthPx by remember { mutableIntStateOf(0) }
+    val compactBar = containerWidthPx < with(LocalDensity.current) { 600.dp.roundToPx() }
     val previewWidthPx = with(LocalDensity.current) { 180.dp.roundToPx() }
 
     val showSeekPreview: (Long, Long, Long) -> Unit = { target, from, duration ->
@@ -477,6 +482,7 @@ private fun PlayerContent(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .background(Color.Black)
             .onGloballyPositioned { containerWidthPx = it.size.width },
         contentAlignment = Alignment.Center
     ) {
@@ -486,7 +492,7 @@ private fun PlayerContent(
             }
             uiState.error != null -> {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(uiState.error)
+                    Text(uiState.error, color = Color.White)
                     Button(onClick = onRetry) { Text("重试") }
                     TextButton(onClick = onBack) { Text("返回") }
                 }
@@ -540,6 +546,10 @@ private fun PlayerContent(
                             view.post { updateBarGeometry() }
                             view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
                                 updateBarGeometry()
+                            }
+                            (timeBarView as? DefaultTimeBar)?.apply {
+                                setPlayedColor(0xFFFA407A.toInt())
+                                setScrubberColor(0xFFFA407A.toInt())
                             }
                             (timeBarView as? TimeBar)?.addListener(object : TimeBar.OnScrubListener {
                                 override fun onScrubStart(timeBar: TimeBar, position: Long) {
@@ -747,6 +757,10 @@ private fun PlayerContent(
                     },
                     update = {
                         it.keepScreenOn = keepScreenOn
+                        if (it.useController == locked) {
+                            it.useController = !locked
+                            if (!locked) it.showController()
+                        }
                         controlBar.update(
                             speedCtl.baseSpeed,
                             uiState.currentQuality,
@@ -756,7 +770,8 @@ private fun PlayerContent(
                             uiState.subtitleEnabled,
                             danmakuEnabled,
                             danmakuAvailable,
-                            hasAudioTracks
+                            hasAudioTracks,
+                            compactBar
                         )
                     },
                     modifier = Modifier.fillMaxSize()
@@ -780,70 +795,34 @@ private fun PlayerContent(
             )
         }
 
-        if (isFullscreen && showBackButton) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.4f), RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp))
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
+        if (!locked && showBackButton && uiState.error == null) {
+            Row(
+                Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .62f), Color.Transparent)))
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .size(36.dp)
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "返回视频详情",
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White)
                 }
-                Text(
-                    text = currentTime,
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.align(Alignment.Center)
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 4.dp)
-                ) {
-                    Icon(
-                        imageVector = if (isWifi) Icons.Filled.Wifi else Icons.Filled.SignalCellularAlt,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = if (isWifi) "WiFi" else "流量",
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "·",
-                        color = Color.White.copy(alpha = 0.6f),
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Icon(
-                        imageVector = Icons.Filled.BatteryStd,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "$batteryLevel%",
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall
-                    )
+                Text(uiState.currentPage?.part?.takeIf { uiState.pages.size > 1 && it.isNotBlank() }
+                    ?: uiState.title, Modifier.weight(1f), color = Color.White, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                if (isFullscreen) {
+                    Text(currentTime, Modifier.padding(horizontal = 10.dp),
+                        color = Color.White, style = MaterialTheme.typography.labelLarge)
+                    Icon(if (isWifi) Icons.Filled.Wifi else Icons.Filled.SignalCellularAlt,
+                        if (isWifi) "WiFi" else "流量", Modifier.size(18.dp), tint = Color.White)
+                    Icon(Icons.Filled.BatteryStd, null, Modifier.size(18.dp), tint = Color.White)
+                    Text("$batteryLevel%", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                }
+                if (uiState.pages.size > 1) {
+                    TextButton(onClick = { activePanel = PlayerPanelType.PAGES }) {
+                        Text("选集", color = Color.White)
+                    }
+                }
+                IconButton(onClick = { activePanel = PlayerPanelType.SETTINGS }) {
+                    Icon(Icons.Outlined.Settings, "播放设置", tint = Color.White)
                 }
             }
         }
@@ -955,6 +934,24 @@ private fun PlayerContent(
             modifier = Modifier.fillMaxSize()
         )
 
+        if (isFullscreen && (locked || (showBackButton && uiState.videoUrl != null))) {
+            if (locked) {
+                // 截获误触及滑动，包括可拖动字幕。返回键仍可解除锁定。
+                Box(Modifier.matchParentSize().clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {})
+            }
+            IconButton(
+                onClick = { locked = !locked },
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp)
+                    .background(Color.Black.copy(alpha = .35f), RoundedCornerShape(24.dp))
+            ) {
+                Icon(if (locked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
+                    if (locked) "解除锁定" else "锁定屏幕", tint = Color.White)
+            }
+        }
+
         activePanel?.let { type ->
             PlayerPopupHost(
                 type = type,
@@ -964,6 +961,7 @@ private fun PlayerContent(
                 onDismiss = { activePanel = null },
                 onQualitySelected = onQualitySelected,
                 onSubtitleSelected = onSubtitleSelected,
+                onPageSelected = onPageSelected,
                 onSpeedSelected = { speed ->
                     speedCtl.setBase(speed)
                     controlBar.setSpeedLabel(speed)

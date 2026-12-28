@@ -9,12 +9,11 @@ class SpeedController(private val player: Player) {
     var isOverrideActive by mutableStateOf(false)
         private set
 
-    private var base = 1.0f
-
-    val baseSpeed: Float get() = base
+    var baseSpeed by mutableFloatStateOf(1.0f)
+        private set
 
     fun setBase(speed: Float) {
-        base = speed
+        baseSpeed = speed
         if (!isOverrideActive) {
             effectiveSpeed = speed
             player.setPlaybackSpeed(speed)
@@ -29,7 +28,7 @@ class SpeedController(private val player: Player) {
 
     fun stopOverride() {
         isOverrideActive = false
-        effectiveSpeed = base
-        player.setPlaybackSpeed(base)
+        effectiveSpeed = baseSpeed
+        player.setPlaybackSpeed(baseSpeed)
     }
 }

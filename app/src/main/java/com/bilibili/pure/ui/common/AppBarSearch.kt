@@ -13,7 +13,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -52,7 +53,17 @@ class AppBarSearchState {
 
 @Composable
 fun rememberAppBarSearchState(): AppBarSearchState {
-    val state = remember { AppBarSearchState() }
+    val state = rememberSaveable(
+        saver = listSaver<AppBarSearchState, Any>(
+            save = { listOf(it.isSearching, it.query) },
+            restore = { saved ->
+                AppBarSearchState().apply {
+                    isSearching = saved[0] as Boolean
+                    onQueryChange(saved[1] as String)
+                }
+            }
+        )
+    ) { AppBarSearchState() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
     LaunchedEffect(state.isSearching) {

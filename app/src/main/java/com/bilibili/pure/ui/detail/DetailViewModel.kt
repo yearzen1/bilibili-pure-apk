@@ -401,7 +401,8 @@ class DetailViewModel(
 
     fun setCommentSort(aid: Long, mode: Int) {
         val state = _uiState.value
-        if (mode == state.commentSortMode) return
+        // 同排序首次请求失败时，允许显式重试。
+        if (mode == state.commentSortMode && (state.comments != null || state.loadingComments)) return
         val requestGeneration = startCommentRequest()
         _uiState.value = state.copy(
             commentSortMode = mode,

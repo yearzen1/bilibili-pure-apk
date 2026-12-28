@@ -15,14 +15,14 @@
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:label="BiliPure"
+        android:label="${appLabel}"
         android:supportsRtl="true"
         android:theme="@style/Theme.BilibiliPure">
 
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:screenOrientation="portrait"
+            android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
             android:theme="@style/Theme.BilibiliPure">
             <intent-filter>

@@ -1,6 +1,14 @@
 package com.bilibili.pure.ui.player
 
 import android.widget.Toast
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import com.bilibili.pure.domain.model.VideoPage
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -58,12 +66,12 @@ import com.bilibili.pure.domain.model.QualityOption
 import com.bilibili.pure.domain.model.SubtitleTrack
 import kotlin.math.roundToInt
 
-private val PanelSurfaceColor = Color(0xFF1C1C22)
-private val PanelAccent = Color(0xFFD0BCFF)
-private val PanelAccentDark = Color(0xFF21005D)
+private val PanelSurfaceColor = Color(0xF31B1C20)
+private val PanelAccent = Color(0xFFFA407A)
+private val PanelAccentDark = Color.White
 private val PanelText = Color.White
 private val PanelMuted = Color(0x99FFFFFF)
-private val PanelSelectedBg = Color(0x1FD0BCFF)
+private val PanelSelectedBg = Color(0x1FFA407A)
 private val PanelDivider = Color(0x14FFFFFF)
 private val PanelPreview = Color(0xFF0A0A0C)
 
@@ -74,6 +82,7 @@ fun PlayerPopupHost(
     player: Player,
     speedCtl: SpeedController,
     onDismiss: () -> Unit,
+    onPageSelected: (VideoPage) -> Unit,
     onQualitySelected: (QualityOption) -> Unit,
     onSubtitleSelected: (SubtitleTrack?) -> Unit,
     onSpeedSelected: (Float) -> Unit
@@ -95,30 +104,79 @@ fun PlayerPopupHost(
                 ) { onDismiss() }
         ) {
             val panelInteraction = remember { MutableInteractionSource() }
-            val maxPanelHeight = (maxHeight - 80.dp).coerceAtLeast(180.dp)
+            val side = maxWidth >= 600.dp || maxWidth > maxHeight
+            var page by remember(type) { mutableStateOf(type) }
             Surface(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(start = 16.dp, end = 16.dp, bottom = 64.dp, top = 16.dp)
-                    .widthIn(max = 400.dp)
+                    .align(if (side) Alignment.CenterEnd else Alignment.BottomCenter)
+                    .then(if (side) Modifier.widthIn(max = 380.dp).fillMaxHeight() else Modifier.heightIn(max = maxHeight * .82f))
                     .fillMaxWidth()
-                    .heightIn(max = maxPanelHeight)
                     .clickable(
                         interactionSource = panelInteraction,
                         indication = null
                     ) {},
                 color = PanelSurfaceColor,
-                shape = RoundedCornerShape(20.dp),
+                shape = if (side) RoundedCornerShape(0.dp) else RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
                 shadowElevation = 24.dp
             ) {
                 Column(
                     modifier = Modifier
-                        .verticalScroll(rememberScrollState())
+                        .systemBarsPadding()
+                        .verticalScroll(key(page) { rememberScrollState() })
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    when (type) {
+                    when (page) {
+                        PlayerPanelType.SETTINGS -> {
+                            PanelHeader("播放设置", "调整后立即生效", onDismiss)
+                            HorizontalDivider(color = PanelDivider)
+                            SectionLabel("播放速度")
+                            PlayerPanelConfig.SPEEDS.chunked(4).forEach { speeds ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    speeds.forEach { speed ->
+                                        PanelChip(PlayerPanelConfig.formatSpeed(speed), speed == speedCtl.baseSpeed,
+                                            Modifier.weight(1f)) { onSpeedSelected(speed) }
+                                    }
+                                }
+                            }
+                            if (uiState.availableQualities.isNotEmpty()) {
+                                SectionLabel("画质")
+                                uiState.availableQualities.chunked(3).forEach { options ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        options.forEach { quality ->
+                                            PanelChip(quality.description, quality == uiState.currentQuality,
+                                                Modifier.weight(1f)) {
+                                                onQualitySelected(quality)
+                                                onDismiss()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            HorizontalDivider(color = PanelDivider)
+                            if (uiState.availableSubtitles.isNotEmpty()) {
+                                PanelMenuRow("字幕", false, badge = uiState.currentSubtitle?.lanDoc ?: "关闭") {
+                                    page = PlayerPanelType.SUBTITLE
+                                }
+                            }
+                            PanelMenuRow("弹幕设置", false, badge = if (LocalSettings.current.danmakuEnabled) "开启" else "关闭") {
+                                page = PlayerPanelType.DANMAKU
+                            }
+                            PanelMenuRow("音频轨道", false) { page = PlayerPanelType.AUDIO }
+                            if (uiState.pages.size > 1) {
+                                PanelMenuRow("选集", false, badge = "共 ${uiState.pages.size} 集") { page = PlayerPanelType.PAGES }
+                            }
+                        }
+                        PlayerPanelType.PAGES -> {
+                            PanelHeader("选集", "共 ${uiState.pages.size} 集", onDismiss)
+                            uiState.pages.forEach { episode ->
+                                PanelMenuRow("${episode.page}   ${episode.part}", episode.cid == uiState.currentPage?.cid) {
+                                    onPageSelected(episode)
+                                    onDismiss()
+                                }
+                            }
+                        }
                         PlayerPanelType.QUALITY -> QualityPanelContent(
                             uiState = uiState,
                             onSelect = onQualitySelected,
@@ -156,7 +214,7 @@ private fun PanelHeader(title: String, subtitle: String, onClose: () -> Unit) {
             Text(
                 text = title,
                 color = PanelText,
-                fontSize = 16.sp,
+                fontSize = 20.sp,
                 fontWeight = FontWeight.SemiBold
             )
             Text(
@@ -167,7 +225,7 @@ private fun PanelHeader(title: String, subtitle: String, onClose: () -> Unit) {
         }
         IconButton(
             onClick = onClose,
-            modifier = Modifier.size(30.dp)
+            modifier = Modifier.size(42.dp)
         ) {
             Icon(
                 imageVector = Icons.Default.Close,
@@ -202,7 +260,7 @@ private fun PanelMenuRow(
             Text(
                 text = label,
                 color = if (selected) PanelAccent else PanelText.copy(alpha = 0.82f),
-                fontSize = 12.sp,
+                fontSize = 14.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -211,7 +269,7 @@ private fun PanelMenuRow(
                 Text(
                     text = detail,
                     color = PanelMuted,
-                    fontSize = 9.sp,
+                    fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -236,13 +294,13 @@ private fun PanelBadge(text: String) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(Color(0x26D0BCFF))
+            .background(Color(0x26FA407A))
             .padding(horizontal = 8.dp, vertical = 2.dp)
     ) {
         Text(
             text = text,
             color = PanelAccent,
-            fontSize = 9.sp,
+            fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold
         )
     }
@@ -267,7 +325,7 @@ private fun PanelChip(
         Text(
             text = label,
             color = if (selected) PanelAccentDark else PanelText.copy(alpha = 0.82f),
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1
         )
@@ -279,7 +337,7 @@ private fun SectionLabel(text: String) {
     Text(
         text = text,
         color = PanelMuted,
-        fontSize = 11.sp,
+        fontSize = 14.sp,
         fontWeight = FontWeight.Medium
     )
 }
@@ -296,7 +354,7 @@ private fun QualityPanelContent(
         onClose = onClose
     )
     if (uiState.availableQualities.isEmpty()) {
-        Text("暂无可选画质", color = PanelMuted, fontSize = 12.sp)
+        Text("暂无可选画质", color = PanelMuted, fontSize = 14.sp)
     } else {
         uiState.availableQualities.forEachIndexed { index, quality ->
             PanelMenuRow(
@@ -310,7 +368,7 @@ private fun QualityPanelContent(
             )
         }
     }
-    Text("切换画质会保留当前播放进度", color = PanelMuted, fontSize = 9.sp)
+    Text("切换画质会保留当前播放进度", color = PanelMuted, fontSize = 11.sp)
 }
 
 @Composable
@@ -357,7 +415,7 @@ private fun SpeedPanelContent(
             Text(
                 text = "按钮倍速与长按倍速互不影响",
                 color = PanelMuted,
-                fontSize = 9.sp
+                fontSize = 11.sp
             )
         }
     }
@@ -398,7 +456,7 @@ private fun SubtitlePanelContent(
             }
         )
     }
-    Text("拖动字幕可调整位置；列表支持滚动", color = PanelMuted, fontSize = 9.sp)
+    Text("拖动字幕可调整位置；列表支持滚动", color = PanelMuted, fontSize = 11.sp)
 }
 
 @Composable
@@ -414,7 +472,7 @@ private fun AudioPanelContent(
         onClose = onClose
     )
     if (choices.isEmpty()) {
-        Text("当前视频无可用音轨", color = PanelMuted, fontSize = 12.sp)
+        Text("当前视频无可用音轨", color = PanelMuted, fontSize = 14.sp)
     } else {
         choices.forEach { choice ->
             PanelMenuRow(
@@ -525,9 +583,9 @@ private fun DanmakuPanelContent(onClose: () -> Unit) {
                 )
             )
             Row(modifier = Modifier.fillMaxWidth()) {
-                Text("小", color = PanelMuted, fontSize = 9.sp)
+                Text("小", color = PanelMuted, fontSize = 11.sp)
                 Spacer(modifier = Modifier.weight(1f))
-                Text("大", color = PanelMuted, fontSize = 9.sp)
+                Text("大", color = PanelMuted, fontSize = 11.sp)
             }
         }
 
@@ -586,7 +644,7 @@ private fun DanmakuPanelContent(onClose: () -> Unit) {
                     Text(
                         text = if (enabled) "透明度 / 字号即时同步" else "开启后可预览",
                         color = PanelMuted,
-                        fontSize = 9.sp
+                        fontSize = 11.sp
                     )
                 }
             }

@@ -1,7 +1,7 @@
 package com.bilibili.pure.ui.navigation
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.graphics.vector.ImageVector
 
@@ -11,7 +11,10 @@ sealed class Screen(
     val icon: ImageVector
 ) {
     data object Search : Screen("search", "搜索", Icons.Default.Search)
-    data object Profile : Screen("profile", "个人", Icons.Default.Person)
+    data object History : Screen(Routes.HISTORY, "历史", Icons.Outlined.History)
+    data object Downloads : Screen(Routes.DOWNLOADS, "下载", Icons.Outlined.FileDownload)
+    data object Favorites : Screen(Routes.FAVORITES, "收藏", Icons.Outlined.StarBorder)
+    data object Profile : Screen("profile", "我的", Icons.Outlined.PersonOutline)
 }
 
 object Routes {
@@ -47,4 +50,5 @@ object Routes {
     fun channel(mid: Long) = "channel/$mid"
 }
 
-val bottomNavItems = listOf(Screen.Search, Screen.Profile)
+val bottomNavItems = listOf(Screen.Search, Screen.History, Screen.Downloads, Screen.Profile)
+val railItems = listOf(Screen.Search, Screen.History, Screen.Favorites, Screen.Downloads, Screen.Profile)

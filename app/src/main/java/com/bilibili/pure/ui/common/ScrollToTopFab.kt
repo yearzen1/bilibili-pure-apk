@@ -3,6 +3,7 @@ package com.bilibili.pure.ui.common
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.FloatingActionButton
@@ -27,13 +28,29 @@ fun BoxScope.ScrollToTopFab(
     modifier: Modifier = Modifier,
     threshold: Int = 2
 ) {
-    val visible by remember {
-        derivedStateOf { shouldShowScrollToTop(listState.firstVisibleItemIndex, threshold) }
+    ScrollButton(modifier, threshold, { listState.firstVisibleItemIndex }) { listState.scrollToItem(0) }
+}
+
+@Composable
+fun BoxScope.ScrollToTopFab(
+    listState: LazyGridState,
+    modifier: Modifier = Modifier,
+    threshold: Int = 2
+) {
+    ScrollButton(modifier, threshold, { listState.firstVisibleItemIndex }) { listState.scrollToItem(0) }
+}
+
+@Composable
+private fun BoxScope.ScrollButton(
+    modifier: Modifier, threshold: Int, firstIndex: () -> Int, scroll: suspend () -> Unit
+) {
+    val visible by remember(firstIndex, threshold) {
+        derivedStateOf { shouldShowScrollToTop(firstIndex(), threshold) }
     }
     if (visible) {
         val scope = rememberCoroutineScope()
         FloatingActionButton(
-            onClick = { scope.launch { listState.scrollToItem(0) } },
+            onClick = { scope.launch { scroll() } },
             modifier = modifier
                 .align(Alignment.BottomEnd)
                 .padding(16.dp),
